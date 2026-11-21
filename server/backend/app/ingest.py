@@ -16,7 +16,9 @@ from .store import CENTRAL, DEVICES, now_ms
 
 log = logging.getLogger("ingest")
 
-TOPIC_RE = re.compile(r"^fab/v1/([a-z0-9-]+)/(status|telemetry|state|event|cmd/ack)$")
+# EMQX Cloud Serverless, kurallara giden topic'in başına kiracı ön eki ekler:
+#   $tenants/<deployment>/fab/v1/...  → ön ek yok sayılır.
+TOPIC_RE = re.compile(r"^(?:\$tenants/[^/]+/)?fab/v1/([a-z0-9-]+)/(status|telemetry|state|event|cmd/ack)$")
 HEX_RE = re.compile(r"[0-9a-fA-F]{1,16}")
 MIN_VALID_TS = 1_600_000_000_000
 MAX_FUTURE_MS = 24 * 3600 * 1000

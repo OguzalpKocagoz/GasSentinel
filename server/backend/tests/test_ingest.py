@@ -54,6 +54,13 @@ def test_rejects_bad_messages(ingest):
     assert send(ingest, "central-01", "event", s.env("central-01", type="../x")) == "invalid"
 
 
+def test_emqx_serverless_tenant_prefix(ingest, store):
+    msg = Seq().env("paint-01", gas={"raw": 1, "filt": 1.0}, level="normal")
+    assert ingest.handle("$tenants/v2208877/fab/v1/paint-01/telemetry", json.dumps(msg), received_ms=NOW) == "ok"
+    assert store.get("devices/paint-01/telemetry/filt") == 1.0
+    assert ingest.handle("$tenants/v2208877/baska/topic", "{}") == "ignored"
+
+
 def test_out_of_order_state_does_not_overwrite(ingest, store):
     s = Seq()
     newer = s.env("paint-01", level="danger", mode="auto", fan={"on": True})
