@@ -67,7 +67,7 @@ server/
 ### 1.3 Vercel
 
 1. Repoyu GitHub'a koyun ve https://vercel.com/new adresinden içe aktarın.
-2. **Root Directory** olarak `server` seçin. Framework, build komutu ve çıktı klasörü [`vercel.json`](vercel.json)'dan otomatik okunur.
+2. **Root Directory** olarak `server` seçin. Vercel projeyi "multi-service" olarak algılar ve iki servisi [`vercel.json`](vercel.json)'dan okur: `app` (FastAPI, `/api/*`) ve `frontend` (Vite, diğer tüm adresler).
 3. **Environment Variables** bölümüne [`.env.example`](.env.example)'daki tüm değerleri girin, `VITE_` ile başlayanlar dahil.
 4. **Deploy.** Ardından Vercel adresini EMQX'teki connector URL'ine yazın.
 5. `https://<adres>/api/health` adresini açın. Her alan `true` olmalı.
