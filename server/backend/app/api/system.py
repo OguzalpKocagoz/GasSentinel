@@ -1,12 +1,14 @@
 """EMQX webhook girişi, günlük bakım (Vercel Cron) ve sağlık kontrolü."""
 import hmac
 import json
+import logging
 
 from fastapi import APIRouter, HTTPException, Request
 
 from ..maintenance import run_once
 
 router = APIRouter(prefix="/api", tags=["sistem"])
+log = logging.getLogger("ingest-api")
 
 
 def _secret_ok(given: str | None, expected: str) -> bool:
@@ -31,9 +33,11 @@ async def ingest(request: Request):
     sv = request.app.state.services()
     if not _secret_ok(request.headers.get("x-ingest-secret"), sv.settings.ingest_secret):
         raise HTTPException(401, "Geçersiz ingest anahtarı")
+    raw = await request.body()
     try:
-        body = json.loads(await request.body())
+        body = json.loads(raw)
     except ValueError:
+        log.warning("ingest: gövde JSON değil: %r", raw[:300])
         raise HTTPException(400, "Gövde JSON değil")
     items = body if isinstance(body, list) else [body]
     results = []
@@ -44,6 +48,9 @@ async def ingest(request: Request):
         results.append(sv.ingest.handle(
             it.get("topic"), it.get("payload"),
             broker_ts=_first_int(it, "publish_received_at", "broker_ts", "timestamp")))
+    if any(r != "ok" for r in results):
+        # Atlanan mesajların biçimi Vercel loglarında görünsün (EMQX ayar hatalarını bulmak için).
+        log.warning("ingest: sonuç=%s gövde=%r", results, raw[:500])
     # Geçersiz mesajlar da 200 döner: EMQX aynı bozuk mesajı tekrar tekrar göndermesin.
     return {"results": results}
 
