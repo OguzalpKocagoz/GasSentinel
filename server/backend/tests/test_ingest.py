@@ -61,6 +61,17 @@ def test_emqx_serverless_tenant_prefix(ingest, store):
     assert ingest.handle("$tenants/v2208877/baska/topic", "{}") == "ignored"
 
 
+def test_esp_firmware_format_accepted(ingest, store):
+    """Gerçek ESP'nin gönderdiği biçim (2026-11-21 Vercel loglarından)."""
+    payload = '{"v":1,"room":"welding-01","gas":560,"temp":26.6,"hum":45.5}'
+    assert ingest.handle("fab/v1/welding-01/telemetry", payload, received_ms=NOW) == "ok"
+    t = store.get("devices/weld-01/telemetry")
+    assert t["raw"] == 560 and t["filt"] == 560 and t["temp_c"] == 26.6 and t["rh"] == 45.5
+    assert ingest.handle("fab/v1/painting-01/telemetry", '{"room":"painting-01","gas":300}', received_ms=NOW) == "ok"
+    assert store.get("devices/paint-01/telemetry/raw") == 300
+    assert ingest.handle("fab/v1/mutfak-01/telemetry", '{"room":"mutfak-01","gas":1}') == "ignored"
+
+
 def test_out_of_order_state_does_not_overwrite(ingest, store):
     s = Seq()
     newer = s.env("paint-01", level="danger", mode="auto", fan={"on": True})

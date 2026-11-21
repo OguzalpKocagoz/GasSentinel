@@ -18,7 +18,43 @@ log = logging.getLogger("ingest")
 
 # EMQX Cloud Serverless, kurallara giden topic'in başına kiracı ön eki ekler:
 #   $tenants/<deployment>/fab/v1/...  → ön ek yok sayılır.
-TOPIC_RE = re.compile(r"^(?:\$tenants/[^/]+/)?fab/v1/([a-z0-9-]+)/(status|telemetry|state|event|cmd/ack)$")
+TOPIC_RE = re.compile(r"^(?:\$tenants/[^/]+/)?fab/v1/([A-Za-z0-9_-]+)/(status|telemetry|state|event|cmd/ack)$")
+
+
+def canonical_dev(name) -> str | None:
+    """ESP firmware'inin kullandığı adları protokoldeki adlara çevirir (ör. welding-01 → weld-01)."""
+    if not isinstance(name, str):
+        return None
+    n = name.strip().lower()
+    if n in DEVICES:
+        return n
+    if n.startswith(("weld", "kaynak")):
+        return "weld-01"
+    if n.startswith(("paint", "boya")):
+        return "paint-01"
+    if n.startswith(("central", "merkez")):
+        return "central-01"
+    return None
+
+
+def normalize(kind: str, msg: dict) -> dict:
+    """Protokolden küçük sapmaları kabul et: "room" → "dev", "gas": 560 → {"raw","filt"},
+    "temp"/"hum" → "temp_c"/"rh", "v" yoksa 1."""
+    msg = dict(msg)
+    msg.setdefault("v", 1)
+    if "dev" not in msg:
+        for alt in ("room", "device", "id"):
+            if alt in msg:
+                msg["dev"] = msg[alt]
+                break
+    if kind == "telemetry":
+        g = msg.get("gas")
+        if isinstance(g, (int, float)) and not isinstance(g, bool):
+            msg["gas"] = {"raw": g, "filt": g}
+        for src, dst in (("temp", "temp_c"), ("temperature", "temp_c"), ("hum", "rh"), ("humidity", "rh")):
+            if dst not in msg and src in msg:
+                msg[dst] = msg[src]
+    return msg
 HEX_RE = re.compile(r"[0-9a-fA-F]{1,16}")
 MIN_VALID_TS = 1_600_000_000_000
 MAX_FUTURE_MS = 24 * 3600 * 1000
@@ -56,8 +92,9 @@ class Ingest:
         m = TOPIC_RE.match(topic or "")
         if not m:
             return "ignored"
-        dev, kind = m.groups()
-        if dev not in DEVICES:
+        raw_dev, kind = m.groups()
+        dev = canonical_dev(raw_dev)
+        if dev is None:
             log.warning("bilinmeyen cihaz: %s", topic)
             return "ignored"
         if raw in (None, "", b""):
@@ -70,6 +107,9 @@ class Ingest:
             except (ValueError, UnicodeDecodeError):
                 log.warning("geçersiz JSON: %s", topic)
                 return "invalid"
+        if isinstance(msg, dict):
+            msg = normalize(kind, msg)
+            msg["dev"] = canonical_dev(msg.get("dev")) or msg.get("dev")
         if not isinstance(msg, dict) or msg.get("v") != 1 or msg.get("dev") != dev:
             log.warning("sözleşmeye uymayan mesaj: %s %r", topic, msg)
             return "invalid"
