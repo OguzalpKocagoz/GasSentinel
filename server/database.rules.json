@@ -1,0 +1,51 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "devices": {
+      ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+    },
+    "readings": {
+      "$dev": {
+        ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+      }
+    },
+    "readings_1min": {
+      "$dev": {
+        ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+      }
+    },
+    "events": {
+      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
+      ".indexOn": ["ts"]
+    },
+    "actuator_log": {
+      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
+      ".indexOn": ["ts"]
+    },
+    "access_log": {
+      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
+      ".indexOn": ["ts"]
+    },
+    "presence": {
+      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
+      ".indexOn": ["status", "uid", "in_ts"]
+    },
+    "commands": {
+      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
+      ".indexOn": ["created_ms", "status"]
+    },
+    "config": {
+      ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+    },
+    "cards": {
+      ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+    },
+    "roles": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid"
+      }
+    }
+  }
+}

@@ -1,0 +1,130 @@
+import { useEffect, useState } from 'react'
+import { onAuthStateChanged, signOut } from 'firebase/auth'
+import { api } from './api.js'
+import { auth, firebaseConfigured } from './firebase.js'
+import { centralOnline, useLive, useNow } from './useLive.js'
+import Login from './pages/Login.jsx'
+import Dashboard from './pages/Dashboard.jsx'
+import History from './pages/History.jsx'
+import Admin from './pages/Admin.jsx'
+
+const TABS = [
+  { id: 'dash', label: 'Genel' },
+  { id: 'history', label: 'Geçmiş' },
+  { id: 'admin', label: 'Yönetim', admin: true },
+]
+
+function readTab() {
+  try {
+    return localStorage.getItem('fab.tab') || 'dash'
+  } catch {
+    return 'dash'
+  }
+}
+
+export default function App() {
+  const [user, setUser] = useState(undefined) // undefined: bekleniyor, null: giriş yok
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!firebaseConfigured) return
+    return onAuthStateChanged(auth, async (fbUser) => {
+      setError('')
+      if (!fbUser) return setUser(null)
+      try {
+        setUser(await api('/api/me'))
+      } catch (e) {
+        setError(e.message)
+        setUser(null)
+        if (e.status === 401 || e.status === 403) await signOut(auth)
+      }
+    })
+  }, [])
+
+  if (!firebaseConfigured)
+    return (
+      <div className="login-wrap">
+        <div className="card login">
+          <h1>Ayar eksik</h1>
+          <p className="muted">
+            Firebase web ayarları (VITE_FIREBASE_*) tanımlanmamış. Kurulum için server/README.md dosyasına bakın.
+          </p>
+        </div>
+      </div>
+    )
+  if (user === undefined) return <div className="center muted">Yükleniyor…</div>
+  if (!user) return <Login initialError={error} />
+  return <Shell user={user} onLogout={() => signOut(auth)} />
+}
+
+function Badge({ ok, unknown, label, title }) {
+  const cls = unknown ? 'badge unknown' : ok ? 'badge ok' : 'badge bad'
+  return (
+    <span className={cls} title={title}>
+      <span className="dot" />
+      {label}
+    </span>
+  )
+}
+
+function Shell({ user, onLogout }) {
+  const live = useLive()
+  const now = useNow()
+  const [tab, setTab] = useState(readTab)
+  const isAdmin = user.role === 'admin'
+  const visible = TABS.filter((t) => !t.admin || isAdmin)
+  const active = visible.some((t) => t.id === tab) ? tab : 'dash'
+
+  const choose = (id) => {
+    setTab(id)
+    try {
+      localStorage.setItem('fab.tab', id)
+    } catch {
+      /* depolama kapalı olabilir */
+    }
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">◆</span> Akıllı Fabrika
+        </div>
+        <nav className="tabs">
+          {visible.map((t) => (
+            <button key={t.id} className={active === t.id ? 'tab on' : 'tab'} onClick={() => choose(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </nav>
+        <div className="status">
+          <Badge ok={live.connected} label="Veritabanı" title="Tarayıcının Firebase bağlantısı" />
+          <Badge
+            ok={centralOnline(live, now)}
+            unknown={!live.connected}
+            label="Merkez"
+            title="Merkez ESP (central-01) bağlantısı"
+          />
+          <span className="user">
+            {user.email}
+            {isAdmin ? ' (yönetici)' : ''}
+          </span>
+          <button className="btn ghost small" onClick={onLogout}>
+            Çıkış
+          </button>
+        </div>
+      </header>
+      <main className="content">
+        {!live.loaded ? (
+          <div className="center muted">Veriler alınıyor…</div>
+        ) : active === 'dash' ? (
+          <Dashboard live={live} now={now} />
+        ) : active === 'history' ? (
+          <History />
+        ) : (
+          <Admin live={live} user={user} now={now} />
+        )}
+      </main>
+    </div>
+  )
+}

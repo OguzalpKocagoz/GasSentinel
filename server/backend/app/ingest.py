@@ -1,0 +1,273 @@
+"""
+EMQX webhook'undan gelen MQTT mesajlarını doğrular ve Firebase'e yazar.
+Sözleşme: docs/protocol.md
+
+Vercel'de istekler eşzamanlı işlenir, yani mesajlar sırasız gelebilir:
+  - status/state: broker'ın mesajı aldığı zaman (ord) karşılaştırılır, eski mesaj yeniyi ezemez.
+  - event: kimlik = dev_boot_seq; transaction ile ilk gelen yazılır, tekrarlar elenir.
+  - telemetry: anahtar ts_seq, aynı mesaj tekrar gelse aynı yere yazılır.
+"""
+import json
+import logging
+import os
+import re
+
+from .store import CENTRAL, DEVICES, now_ms
+
+log = logging.getLogger("ingest")
+
+TOPIC_RE = re.compile(r"^fab/v1/([a-z0-9-]+)/(status|telemetry|state|event|cmd/ack)$")
+HEX_RE = re.compile(r"[0-9a-fA-F]{1,16}")
+MIN_VALID_TS = 1_600_000_000_000
+MAX_FUTURE_MS = 24 * 3600 * 1000
+LEVELS = {"warmup", "normal", "warn", "danger", "fault"}
+ACCESS_REASONS = {"ok", "unknown_card", "no_permission", "room_alarm", "room_offline", "button_timeout"}
+ACK_STATUSES = {"ok", "rejected", "expired"}
+ENVELOPE = ("v", "dev", "via", "boot", "seq", "up_ms", "ts")
+
+
+class _Skip(Exception):
+    def __init__(self, result: str):
+        self.result = result
+
+
+def _num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _int(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def ts_key(ts: int) -> str:
+    return f"{ts:013d}"
+
+
+class Ingest:
+    def __init__(self, store):
+        self.store = store
+        self._boot_offsets: dict[str, int] = {}   # sıcak Vercel örneklerinde tekrar okumayı önler
+
+    def handle(self, topic: str, raw, received_ms: int | None = None, broker_ts: int | None = None) -> str:
+        """Sonuç: ok | dup | stale | ignored | invalid"""
+        now = received_ms or now_ms()
+        m = TOPIC_RE.match(topic or "")
+        if not m:
+            return "ignored"
+        dev, kind = m.groups()
+        if dev not in DEVICES:
+            log.warning("bilinmeyen cihaz: %s", topic)
+            return "ignored"
+        if raw in (None, "", b""):
+            return "ignored"
+        if isinstance(raw, dict):
+            msg = raw
+        else:
+            try:
+                msg = json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                log.warning("geçersiz JSON: %s", topic)
+                return "invalid"
+        if not isinstance(msg, dict) or msg.get("v") != 1 or msg.get("dev") != dev:
+            log.warning("sözleşmeye uymayan mesaj: %s %r", topic, msg)
+            return "invalid"
+
+        ord_ = _int(broker_ts) or now
+        ts, ts_src = self._resolve_ts(msg, now)
+        handler = {"status": self._status, "telemetry": self._telemetry, "state": self._state,
+                   "event": self._event, "cmd/ack": self._ack}[kind]
+        try:
+            handler(dev, msg, ts, ts_src, now, ord_)
+        except _Skip as s:
+            if s.result == "invalid":
+                log.warning("sözleşmeye uymayan mesaj: %s %r", topic, msg)
+            return s.result
+        return "ok"
+
+    def _resolve_ts(self, msg: dict, now: int) -> tuple[int, str]:
+        ts, up, boot = _int(msg.get("ts")), _int(msg.get("up_ms")), msg.get("boot")
+        boot = boot if isinstance(boot, str) and HEX_RE.fullmatch(boot) else None
+        if ts is not None and MIN_VALID_TS < ts < now + MAX_FUTURE_MS:
+            if boot and up is not None and boot not in self._boot_offsets:
+                self._boot_offsets[boot] = ts - up
+                self.store.set(f"boot_ref/{boot}", ts - up)
+            return ts, "device"
+        if boot and up is not None:
+            off = self._boot_offsets.get(boot)
+            if off is None:
+                off = self.store.get(f"boot_ref/{boot}")
+                if off is not None:
+                    self._boot_offsets[boot] = off
+            if off is not None:
+                return off + up, "derived"
+        return now, "received"
+
+    @staticmethod
+    def _event_id(dev: str, msg: dict, now: int) -> str:
+        boot, seq = msg.get("boot"), _int(msg.get("seq"))
+        if isinstance(boot, str) and HEX_RE.fullmatch(boot) and seq is not None:
+            return f"{dev}_{boot}_{seq}"
+        return f"srv_{now}_{os.urandom(3).hex()}"
+
+    # ------------------------------------------------------------------ status
+
+    def _status(self, dev, msg, ts, ts_src, now, ord_):
+        online = msg.get("online")
+        if not isinstance(online, bool):
+            raise _Skip("invalid")
+        source = "lwt" if (dev == CENTRAL and not online and "seq" not in msg) else "device"
+        prev = {}
+
+        def fn(cur):
+            if cur and cur.get("ord", 0) > ord_:
+                raise _Skip("stale")
+            prev["online"] = (cur or {}).get("online")
+            return {"online": online, "ord": ord_, "ts": ts, "source": source}
+
+        self.store.transaction(f"devices/{dev}/link", fn)
+        updates = {f"devices/{dev}/status": {k: v for k, v in msg.items() if k not in ENVELOPE}}
+        if online:
+            updates[f"devices/{dev}/last_seen_ms"] = now
+        if prev.get("online") != online:
+            eid = f"srv_{ord_}_{dev}_{'on' if online else 'off'}"
+            updates[f"events/{eid}"] = {"dev": dev, "ts": ts, "ts_src": "server", "type": "status",
+                                        "replay": False, "data": {"online": online, "source": source},
+                                        "received_ms": now}
+        self.store.update(updates)
+
+    # ------------------------------------------------------------------ telemetry
+
+    def _telemetry(self, dev, msg, ts, ts_src, now, ord_):
+        if DEVICES[dev] != "room":
+            raise _Skip("ignored")
+        gas = msg.get("gas") if isinstance(msg.get("gas"), dict) else {}
+        level = msg.get("level") if msg.get("level") in LEVELS else None
+        row = {"ts": ts, "raw": _num(gas.get("raw")), "filt": _num(gas.get("filt")),
+               "temp_c": _num(msg.get("temp_c")), "rh": _num(msg.get("rh")), "level": level}
+        key = f"{ts_key(ts)}_{_int(msg.get('seq')) or 0}"
+        self.store.update({
+            f"readings/{dev}/{key}": row,
+            f"devices/{dev}/telemetry": row,
+            f"devices/{dev}/last_seen_ms": now,
+            f"devices/{CENTRAL}/last_seen_ms": now,
+        })
+        minute = ts // 60000 * 60000
+
+        def agg(cur):
+            cur = cur or {"ts": minute, "n": 0}
+            cur["n"] = cur.get("n", 0) + 1
+            for name in ("raw", "filt", "temp_c", "rh"):
+                v = row[name]
+                if v is not None:
+                    cur[f"sum_{name}"] = cur.get(f"sum_{name}", 0) + v
+                    cur[f"n_{name}"] = cur.get(f"n_{name}", 0) + 1
+            if row["filt"] is not None:
+                cur["max_filt"] = max(cur.get("max_filt", row["filt"]), row["filt"])
+            return cur
+
+        self.store.transaction(f"readings_1min/{dev}/{ts_key(minute)}", agg)
+
+    # ------------------------------------------------------------------ state
+
+    def _state(self, dev, msg, ts, ts_src, now, ord_):
+        state = {k: v for k, v in msg.items() if k not in ENVELOPE}
+        state["ts"] = ts
+        state["_ord"] = ord_
+
+        def fn(cur):
+            if cur and cur.get("_ord", 0) > ord_:
+                raise _Skip("stale")
+            return state
+
+        self.store.transaction(f"devices/{dev}/state", fn)
+        cfg_ver = _int(msg.get("cfg_ver"))
+        if cfg_ver:
+            cfg = self.store.get(f"config/{dev}") or {}
+            if cfg.get("ver") and cfg["ver"] <= cfg_ver and not cfg.get("applied_ms"):
+                self.store.set(f"config/{dev}/applied_ms", now)
+
+    # ------------------------------------------------------------------ event
+
+    def _event(self, dev, msg, ts, ts_src, now, ord_):
+        etype = msg.get("type")
+        if not isinstance(etype, str) or not re.fullmatch(r"[a-z_]{1,32}", etype):
+            raise _Skip("invalid")
+        replay = bool(msg.get("replay"))
+        data = {k: v for k, v in msg.items() if k not in ENVELOPE + ("type", "replay")}
+        eid = self._event_id(dev, msg, now)
+        record = {"dev": dev, "ts": ts, "ts_src": ts_src, "type": etype, "replay": replay,
+                  "data": data, "received_ms": now}
+
+        def create(cur):
+            if cur is not None:
+                raise _Skip("dup")
+            return record
+
+        self.store.transaction(f"events/{eid}", create)
+
+        updates = {}
+        if not replay:
+            updates[f"devices/{CENTRAL}/last_seen_ms"] = now
+        if etype == "actuator" and data.get("target") in ("fan", "window"):
+            updates[f"actuator_log/{eid}"] = {"dev": dev, "ts": ts, "target": data["target"],
+                                              "value": data.get("value"), "cause": data.get("cause")}
+        if updates:
+            self.store.update(updates)
+        if etype == "access":
+            self._access(eid, data, ts, replay, now)
+
+    def _access(self, eid, data, ts, replay, now):
+        uid = data.get("uid")
+        if not isinstance(uid, str) or not re.fullmatch(r"[0-9A-Fa-f]{4,20}", uid):
+            return
+        uid = uid.upper()
+        reason = data.get("reason") if data.get("reason") in ACCESS_REASONS else "ok"
+        granted = bool(data.get("granted"))
+        room = data.get("room") if data.get("room") in DEVICES else None
+        direction = data.get("dir") if data.get("dir") in ("in", "out") else None
+        name = self.store.get(f"cards/{uid}/name")
+        self.store.set(f"access_log/{eid}", {"ts": ts, "uid": uid, "card_name": name, "room": room,
+                                             "dir": direction, "granted": granted, "reason": reason,
+                                             "replay": replay})
+        if granted and room and direction:
+            self._presence(eid, uid, name, room, direction, ts, now)
+
+    def _presence(self, eid, uid, name, room, direction, ts, now):
+        open_ = [(k, v) for k, v in self.store.query("presence", order_by="uid", equal=uid)
+                 if v.get("status") == "open"]
+        updates = {}
+        if direction == "in":
+            # Aynı anda tek odada olunabilir: çıkış yapılmadan kalan oturumlar "kapanmadı" olur.
+            for k, _ in open_:
+                updates[f"presence/{k}/status"] = "unclosed"
+                updates[f"presence/{k}/closed_ms"] = now
+            updates[f"presence/{eid}"] = {"uid": uid, "card_name": name, "room": room, "in_ts": ts,
+                                          "status": "open"}
+        else:
+            same = sorted((kv for kv in open_ if kv[1].get("room") == room),
+                          key=lambda kv: kv[1].get("in_ts") or 0)
+            if same:
+                k = same[-1][0]
+                updates[f"presence/{k}/status"] = "closed"
+                updates[f"presence/{k}/out_ts"] = ts
+                updates[f"presence/{k}/closed_ms"] = now
+            else:
+                updates[f"presence/{eid}"] = {"uid": uid, "card_name": name, "room": room, "in_ts": None,
+                                              "out_ts": ts, "status": "closed", "closed_ms": now}
+        self.store.update(updates)
+
+    # ------------------------------------------------------------------ ack
+
+    def _ack(self, dev, msg, ts, ts_src, now, ord_):
+        cid, status = msg.get("id"), msg.get("status")
+        if not isinstance(cid, str) or not re.fullmatch(r"c-[0-9a-f]{6,32}", cid) or status not in ACK_STATUSES:
+            raise _Skip("invalid")
+        reason = msg.get("reason") if isinstance(msg.get("reason"), str) else None
+
+        def fn(cur):
+            if not cur or cur.get("status") not in ("sent", "timeout"):
+                raise _Skip("stale")
+            cur.update(status=status, reason=reason, ack_ms=now)
+            return cur
+
+        self.store.transaction(f"commands/{cid}", fn)

@@ -1,0 +1,74 @@
+import { useEffect, useState } from 'react'
+import { equalTo, limitToLast, onValue, orderByChild, orderByKey, query, ref } from 'firebase/database'
+import { db } from './firebase.js'
+import { ROOMS } from './api.js'
+
+const SILENCE_MS = 60_000          // merkezden bu kadar süre veri gelmezse çevrim dışı say
+export const PRESENCE_STALE_MS = 8 * 3600_000
+
+const entries = (snap) => {
+  const out = []
+  snap.forEach((c) => {
+    out.push({ id: c.key, ...c.val() })
+  })
+  return out
+}
+
+export function useNow(ms = 5000) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), ms)
+    return () => clearInterval(t)
+  }, [ms])
+  return now
+}
+
+/** Firebase'den canlı veri: cihazlar, odadakiler, son RFID, son olaylar, son ölçümler, ayarlar. */
+export function useLive() {
+  const [live, setLive] = useState({
+    loaded: false, connected: false, devices: {}, presence: [], access: [], events: [], spark: {}, config: {},
+  })
+
+  useEffect(() => {
+    const set = (k) => (v) => setLive((s) => ({ ...s, [k]: v, loaded: true }))
+    const subs = [
+      onValue(ref(db, '.info/connected'), (s) => set('connected')(!!s.val())),
+      onValue(ref(db, 'devices'), (s) => set('devices')(s.val() || {})),
+      onValue(ref(db, 'config'), (s) => set('config')(s.val() || {})),
+      onValue(query(ref(db, 'presence'), orderByChild('status'), equalTo('open')), (s) => set('presence')(entries(s))),
+      onValue(query(ref(db, 'access_log'), orderByChild('ts'), limitToLast(20)), (s) =>
+        set('access')(entries(s).reverse())
+      ),
+      onValue(query(ref(db, 'events'), orderByChild('ts'), limitToLast(100)), (s) => set('events')(entries(s).reverse())),
+      ...ROOMS.map((dev) =>
+        onValue(query(ref(db, `readings/${dev}`), orderByKey(), limitToLast(300)), (s) =>
+          setLive((st) => ({ ...st, spark: { ...st.spark, [dev]: entries(s) } }))
+        )
+      ),
+    ]
+    return () => subs.forEach((unsub) => unsub())
+  }, [])
+
+  return live
+}
+
+/** Merkez çevrim içi mi: son bağlantı mesajı + son veri zamanı birlikte değerlendirilir.
+ *  LWT gelmişse ya da 60 sn'dir veri yoksa çevrim dışı; LWT'den sonra veri gelmeye başladıysa çevrim içi. */
+export function centralOnline(live, now = Date.now()) {
+  const c = live.devices?.['central-01']
+  if (!c) return false
+  const last = c.last_seen_ms || 0
+  const link = c.link || {}
+  return now - last < SILENCE_MS && (link.online === true || last > (link.ord || 0))
+}
+
+/** Bir oda için bağlantı zinciri: panel ↔ Firebase, merkez, oda. */
+export function roomLink(live, dev, now = Date.now()) {
+  if (!live.connected || !centralOnline(live, now)) return 'unknown'
+  return live.devices?.[dev]?.link?.online ? 'online' : 'offline'
+}
+
+/** Odada olduğunu bildirenler (8 saatten eski açık oturumlar sayılmaz). */
+export function inside(live, dev, now = Date.now()) {
+  return live.presence.filter((p) => p.room === dev && p.in_ts && now - p.in_ts < PRESENCE_STALE_MS)
+}

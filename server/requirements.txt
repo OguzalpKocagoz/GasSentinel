@@ -1,0 +1,3 @@
+fastapi>=0.115
+firebase-admin>=6.5
+httpx>=0.27

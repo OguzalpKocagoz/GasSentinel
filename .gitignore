@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node
+node_modules/
+server/frontend/dist/
+
+# Vercel
+.vercel/
+
+# Gizli bilgiler
+.env
+.env.local
+*-firebase-adminsdk-*.json
+secrets.h

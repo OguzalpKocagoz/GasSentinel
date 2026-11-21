@@ -1,0 +1,5 @@
+-r ../requirements.txt
+uvicorn>=0.30
+pytest>=8
+paho-mqtt>=2.0     # simülatör, tools/bridge.py ve yerel yayın
+amqtt>=0.11        # uçtan uca test ve yerel deneme için broker

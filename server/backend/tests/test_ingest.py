@@ -1,0 +1,137 @@
+import json
+
+from app import maintenance
+from app.config import Settings
+
+NOW = 1_763_712_000_000
+BOOT = "a3f09c11"
+
+
+class Seq:
+    def __init__(self, boot=BOOT):
+        self.boot, self.n = boot, 0
+
+    def env(self, dev, up_ms=1000, ts=NOW, **kw):
+        self.n += 1
+        return {"v": 1, "dev": dev, "via": "central-01", "boot": self.boot, "seq": self.n,
+                "up_ms": up_ms, "ts": ts, **kw}
+
+
+def send(ingest, dev, kind, msg, now=NOW, broker_ts=None):
+    return ingest.handle(f"fab/v1/{dev}/{kind}", json.dumps(msg), received_ms=now, broker_ts=broker_ts)
+
+
+def test_telemetry_written_and_aggregated(ingest, store):
+    s = Seq()
+    for i in range(3):
+        msg = s.env("paint-01", ts=NOW + i * 2000, gas={"raw": 1800, "filt": 1790.0 + i}, temp_c=24.0, rh=40.0,
+                    level="normal")
+        assert send(ingest, "paint-01", "telemetry", msg) == "ok"
+    assert len(store.get("readings/paint-01")) == 3
+    agg = list(store.get("readings_1min/paint-01").values())[0]
+    assert agg["n"] == 3 and agg["max_filt"] == 1792.0 and agg["sum_filt"] == 1790 + 1791 + 1792
+    assert store.get("devices/paint-01/telemetry/filt") == 1792.0
+    assert store.get("devices/central-01/last_seen_ms") == NOW
+
+
+def test_event_duplicate_dropped(ingest, store):
+    s = Seq()
+    msg = s.env("paint-01", type="actuator", target="fan", value=True, cause="auto")
+    assert send(ingest, "paint-01", "event", msg) == "ok"
+    assert send(ingest, "paint-01", "event", msg) == "dup"
+    assert len(store.get("events")) == 1
+    assert list(store.get("actuator_log").values())[0] == {"dev": "paint-01", "ts": NOW, "target": "fan",
+                                                           "value": True, "cause": "auto"}
+
+
+def test_rejects_bad_messages(ingest):
+    s = Seq()
+    assert send(ingest, "paint-01", "telemetry", s.env("weld-01")) == "invalid"
+    assert send(ingest, "paint-01", "telemetry", dict(s.env("paint-01"), v=2)) == "invalid"
+    assert ingest.handle("fab/v1/unknown-01/status", "{}") == "ignored"
+    assert ingest.handle("fab/v1/paint-01/status", "not json") == "invalid"
+    assert ingest.handle("fab/v1/paint-01/config", "{}") == "ignored"
+    assert send(ingest, "central-01", "event", s.env("central-01", type="../x")) == "invalid"
+
+
+def test_out_of_order_state_does_not_overwrite(ingest, store):
+    s = Seq()
+    newer = s.env("paint-01", level="danger", mode="auto", fan={"on": True})
+    older = s.env("paint-01", level="normal", mode="auto", fan={"on": False})
+    assert send(ingest, "paint-01", "state", newer, broker_ts=NOW + 500) == "ok"
+    assert send(ingest, "paint-01", "state", older, broker_ts=NOW + 100) == "stale"
+    assert store.get("devices/paint-01/state/level") == "danger"
+
+
+def test_timestamp_derived_from_boot_offset(ingest, store):
+    s = Seq()
+    send(ingest, "central-01", "status", s.env("central-01", up_ms=5000, ts=NOW, online=True))
+    send(ingest, "central-01", "event", s.env("central-01", up_ms=65000, ts=None, type="link", peer="broker", up=False),
+         now=NOW + 999_999)
+    ev = next(v for v in store.get("events").values() if v["type"] == "link")
+    assert ev["ts"] == NOW + 60000 and ev["ts_src"] == "derived"
+
+
+def test_lwt_marks_offline_and_logs(ingest, store):
+    s = Seq()
+    send(ingest, "central-01", "status", s.env("central-01", online=True), broker_ts=NOW)
+    assert ingest.handle("fab/v1/central-01/status", '{"v":1,"dev":"central-01","online":false}',
+                         received_ms=NOW + 10, broker_ts=NOW + 10) == "ok"
+    link = store.get("devices/central-01/link")
+    assert link["online"] is False and link["source"] == "lwt"
+    st = sorted((v for v in store.get("events").values() if v["type"] == "status"), key=lambda e: e["received_ms"])
+    assert [e["data"]["online"] for e in st] == [True, False]
+
+
+def test_access_and_presence(ingest, store):
+    store.set("cards/04A1B2C3", {"name": "Ayşe", "active": True, "rooms": {"paint-01": True}})
+    s = Seq()
+
+    def access(room, direction, granted=True, reason="ok", t=0, replay=False):
+        m = s.env("central-01", ts=NOW + t, type="access", uid="04a1b2c3", room=room, dir=direction,
+                  granted=granted, reason=reason)
+        if replay:
+            m["replay"] = True
+        return send(ingest, "central-01", "event", m)
+
+    def open_rooms():
+        return [v["room"] for v in (store.get("presence") or {}).values() if v["status"] == "open"]
+
+    access("paint-01", "in", t=0)
+    assert open_rooms() == ["paint-01"]
+    access("weld-01", "in", t=1000)
+    assert open_rooms() == ["weld-01"]
+    access("weld-01", "out", t=2000)
+    assert open_rooms() == []
+    access("paint-01", "in", granted=False, reason="room_alarm", t=3000)
+    assert open_rooms() == []
+    access("paint-01", "out", t=4000, replay=True)
+    statuses = sorted(v["status"] for v in store.get("presence").values())
+    assert statuses == ["closed", "closed", "unclosed"]
+    assert any("in_ts" not in v for v in store.get("presence").values())   # giriş kaydı olmayan çıkış
+    log = sorted(store.get("access_log").values(), key=lambda a: a["ts"])
+    assert log[0]["card_name"] == "Ayşe" and log[3]["reason"] == "room_alarm" and log[4]["replay"] is True
+
+
+def test_ack_and_config_applied(ingest, store):
+    store.set("commands/c-abc123", {"dev": "paint-01", "cmd": "set_fan", "status": "sent", "exp_ms": NOW})
+    store.set("config/paint-01", {"ver": 5, "warn": 1, "danger": 2})
+    s = Seq()
+    send(ingest, "paint-01", "cmd/ack", s.env("paint-01", id="c-abc123", status="rejected", reason="danger_lock"))
+    c = store.get("commands/c-abc123")
+    assert c["status"] == "rejected" and c["reason"] == "danger_lock"
+    assert send(ingest, "paint-01", "cmd/ack", s.env("paint-01", id="c-abc123", status="ok")) == "stale"
+    send(ingest, "paint-01", "state", s.env("paint-01", level="normal", mode="auto", fan={"on": False}, cfg_ver=5))
+    assert store.get("config/paint-01/applied_ms") == NOW
+
+
+def test_maintenance(ingest, store):
+    s = Seq()
+    send(ingest, "paint-01", "telemetry", s.env("paint-01", ts=NOW - 8 * 86400_000, gas={"raw": 1, "filt": 1}))
+    send(ingest, "paint-01", "telemetry", s.env("paint-01", ts=NOW, gas={"raw": 1, "filt": 1}))
+    store.set("presence/p1", {"uid": "X", "room": "paint-01", "in_ts": NOW - 9 * 3600_000, "status": "open"})
+    store.set("commands/c-1", {"status": "sent", "exp_ms": NOW - 60_000})
+    stats = maintenance.run_once(store, Settings(), now=NOW)
+    assert stats == {"readings_deleted": 1, "presence_stale": 1, "commands_timeout": 1}
+    assert len(store.get("readings/paint-01")) == 1
+    assert store.get("presence/p1/status") == "unclosed"
