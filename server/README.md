@@ -50,19 +50,24 @@ server/
 3. **API** sayfasında bir App Key oluşturun. REST API adresi, App ID ve App Secret değerleri `EMQX_API_URL`, `EMQX_APP_ID` ve `EMQX_APP_SECRET` alanlarına girer.
 4. **Data Integration → HTTP Server** ile bir connector oluşturun:
    - URL: `https://<vercel-adresiniz>/api/ingest`
-   - Header: `X-Ingest-Secret: <INGEST_SECRET değeri>`
-5. Bu connector için bir kural oluşturun:
+   - Headers: varsayılan satırlara dokunmadan **Add** ile `X-Ingest-Secret: <INGEST_SECRET değeri>` ekleyin.
+   - **TLS/SSL anahtarını açın.** Açmazsanız "HTTPS connector must enable SSL" hatası alırsınız.
+5. Connector oluşunca **New Rule** ile kuralı oluşturun:
    ```sql
    SELECT topic, payload, publish_received_at
    FROM "fab/v1/+/status", "fab/v1/+/telemetry", "fab/v1/+/state", "fab/v1/+/event", "fab/v1/+/cmd/ack"
    ```
-   Action ayarları: Method `POST`, Body:
-   ```
-   {"topic": "${topic}", "payload": ${payload}, "publish_received_at": ${publish_received_at}}
-   ```
-   `payload` tırnaksız yazılır. Cihaz JSON gönderdiği için olduğu gibi gömülür; backend metin ve nesne halini kabul ediyor.
+   Action ayarları:
+   - Method: `POST`
+   - URL Path: boş
+   - Headers: `X-Ingest-Secret` satırını buraya da ekleyin.
+   - **Body: boş bırakın.** EMQX, SQL'deki üç alanı JSON olarak gönderir (`payload` metin halinde); backend bu biçimi bekliyor.
 
 > `config` ve `cmd` topic'leri kurala bilerek eklenmedi. Onları zaten sunucu gönderiyor; eklenirlerse kota boşa harcanır.
+>
+> Serverless, kurala giden topic'in başına `$tenants/<deployment>/` ön ekini ekler. Backend bu ön eki kendisi siler.
+>
+> Kontrol: kuralın **Metrics** sayfasında *Matched* ve *Action Success* artmalı. Mesaj Firebase'e gelmiyorsa Vercel → **Logs**'ta `ingest: sonuç=...` satırı nedeni gösterir.
 
 ### 1.3 Vercel
 
