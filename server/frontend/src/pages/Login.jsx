@@ -11,7 +11,16 @@ const ERRORS = {
   'auth/network-request-failed': 'İnternet bağlantısı yok',
 }
 
+export function readMode() {
+  try {
+    return localStorage.getItem('fab.mode') === 'admin' ? 'admin' : 'staff'
+  } catch {
+    return 'staff'
+  }
+}
+
 export default function Login({ initialError = '' }) {
+  const [mode, setMode] = useState(readMode)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState(initialError)
@@ -21,6 +30,11 @@ export default function Login({ initialError = '' }) {
     e.preventDefault()
     setBusy(true)
     setError('')
+    try {
+      localStorage.setItem('fab.mode', mode)
+    } catch {
+      /* depolama kapalı olabilir */
+    }
     try {
       await signInWithEmailAndPassword(auth, email.trim(), password)
     } catch (err) {
@@ -33,7 +47,19 @@ export default function Login({ initialError = '' }) {
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
         <Brand />
-        <p className="muted">Panele erişmek için yöneticinin verdiği hesapla giriş yapın.</p>
+        <div className="seg login-seg" role="tablist">
+          <button type="button" className={mode === 'staff' ? 'on' : ''} onClick={() => setMode('staff')}>
+            Personel girişi
+          </button>
+          <button type="button" className={mode === 'admin' ? 'on' : ''} onClick={() => setMode('admin')}>
+            Yönetici girişi
+          </button>
+        </div>
+        <p className="muted">
+          {mode === 'admin'
+            ? 'Eşik, kart ve kullanıcı ayarları için yönetici hesabınızla girin.'
+            : 'Odaları ve geçmişi görmek için size verilen hesapla girin.'}
+        </p>
         <label>
           E-posta
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" autoFocus />

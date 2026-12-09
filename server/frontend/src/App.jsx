@@ -4,7 +4,7 @@ import { api } from './api.js'
 import { auth, firebaseConfigured } from './firebase.js'
 import { Brand } from './icons.jsx'
 import { centralOnline, useLive, useNow } from './useLive.js'
-import Login from './pages/Login.jsx'
+import Login, { readMode } from './pages/Login.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import History from './pages/History.jsx'
 import Admin from './pages/Admin.jsx'
@@ -30,10 +30,17 @@ export default function App() {
   useEffect(() => {
     if (!firebaseConfigured) return
     return onAuthStateChanged(auth, async (fbUser) => {
-      setError('')
       if (!fbUser) return setUser(null)
+      setError('')
       try {
-        setUser(await api('/api/me'))
+        const me = await api('/api/me')
+        if (readMode() === 'admin' && me.role !== 'admin') {
+          setError('Bu hesap yönetici değil. Personel girişini kullanın.')
+          setUser(null)
+          await signOut(auth)
+          return
+        }
+        setUser(readMode() === 'staff' ? { ...me, role: 'viewer' } : me)
       } catch (e) {
         setError(e.message)
         setUser(null)
@@ -106,7 +113,7 @@ function Shell({ user, onLogout }) {
           />
           <span className="user">
             {user.email}
-            {isAdmin ? ' (yönetici)' : ''}
+            {isAdmin ? ' (yönetici)' : ' (personel)'}
           </span>
           <button className="btn ghost small" onClick={onLogout}>
             Çıkış

@@ -378,7 +378,7 @@ function Users({ me }) {
     <section className="card">
       <h2>Panel kullanıcıları</h2>
       <p className="hint">
-        İzleyici panelleri görebilir; yönetici ayrıca eşik, kart ve komut gönderebilir. Var olan bir e-posta girilirse rolü
+        Personel odaları ve geçmişi görebilir; yönetici ayrıca eşik, kart ve komut gönderebilir. Var olan bir e-posta girilirse rolü
         güncellenir (parola girilirse o da değişir).
       </p>
       {flash}
@@ -395,7 +395,7 @@ function Users({ me }) {
         <label>
           Rol
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-            <option value="viewer">İzleyici</option>
+            <option value="viewer">Personel</option>
             <option value="admin">Yönetici</option>
           </select>
         </label>
@@ -406,7 +406,7 @@ function Users({ me }) {
       <ul className="list">
         {users.map((u) => (
           <li key={u.uid} className="row">
-            <span>{u.email || u.uid} <span className="muted">· {u.role === 'admin' ? 'yönetici' : 'izleyici'}</span></span>
+            <span>{u.email || u.uid} <span className="muted">· {u.role === 'admin' ? 'yönetici' : 'personel'}</span></span>
             {u.uid !== me.uid && (
               <button className="btn ghost small danger-text"
                 onClick={() => window.confirm(`${u.email} silinsin mi?`) &&
