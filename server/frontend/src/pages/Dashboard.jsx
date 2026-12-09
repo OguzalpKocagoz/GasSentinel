@@ -1,5 +1,5 @@
 import { Line } from 'react-chartjs-2'
-import { fmtAgo, fmtTime, LEVEL, personName, REASON, ROOM_LABEL, ROOMS } from '../api.js'
+import { fmtAgo, fmtTime, LEVEL, levelOf, personName, REASON, ROOM_LABEL, ROOMS, thresholds } from '../api.js'
 import { COLORS, thresholdLine, timeScale } from '../charts.js'
 import { Chip, Fan, Signal, Users, Window } from '../icons.jsx'
 
@@ -11,13 +11,10 @@ import { centralOnline, inside, roomLink } from '../useLive.js'
 
 const ALARM = ['danger', 'warn', 'fault']
 
-function levelOf(device) {
-  return device?.state?.level || device?.telemetry?.level || null
-}
 
 /** Seviye bilgisi: cihaz seviye göndermiyorsa ölçüm varken "seviye yok", hiç veri yokken "veri yok". */
-function levelInfo(device) {
-  const lv = levelOf(device)
+function levelInfo(device, cfg) {
+  const lv = levelOf(device, cfg)
   if (LEVEL[lv]) return { key: lv, ...LEVEL[lv] }
   if (device?.telemetry) return { key: 'unknown', label: 'Seviye yok', cls: 'lv-unknown' }
   return { key: 'none', label: 'Veri yok', cls: 'lv-none' }
@@ -30,9 +27,9 @@ function actuatorText(dev, st) {
 }
 
 export default function Dashboard({ live, now }) {
-  const alarming = ROOMS.filter((d) => ALARM.includes(levelOf(live.devices[d])))
+  const alarming = ROOMS.filter((d) => ALARM.includes(levelOf(live.devices[d], live.config[d])))
   const alarms = live.events.filter((e) => e.type === 'alarm').slice(0, 5)
-  const danger = alarming.some((d) => levelOf(live.devices[d]) === 'danger')
+  const danger = alarming.some((d) => levelOf(live.devices[d], live.config[d]) === 'danger')
 
   return (
     <div className="dash">
@@ -43,7 +40,7 @@ export default function Dashboard({ live, now }) {
             return (
               <div key={d} className="alarm-row">
                 <strong>
-                  {ROOM_LABEL[d]}: {LEVEL[levelOf(live.devices[d])]?.label}
+                  {ROOM_LABEL[d]}: {LEVEL[levelOf(live.devices[d], live.config[d])]?.label}
                 </strong>
                 <span>
                   {people.length
@@ -138,7 +135,7 @@ function FloorPlan({ live, now }) {
   const cOnline = centralOnline(live, now)
   const zone = (dev) => {
     const d = live.devices[dev]
-    const lv = levelInfo(d)
+    const lv = levelInfo(d, live.config[dev])
     const link = roomLink(live, dev, now)
     const people = inside(live, dev, now).length
     const tel = d?.telemetry
@@ -207,7 +204,6 @@ function GasScale({ value, warn, danger }) {
         <span>0</span>
         {warn != null && <span style={{ left: pct(warn) }}>uyarı {warn}</span>}
         {danger != null && <span style={{ left: pct(danger) }}>tehlike {danger}</span>}
-        {warn == null && <span className="right">eşik: cihaz varsayılanı</span>}
       </div>
     </div>
   )
@@ -216,7 +212,8 @@ function GasScale({ value, warn, danger }) {
 function RoomCard({ dev, device, link, spark, cfg, people, now }) {
   const tel = device?.telemetry
   const st = device?.state
-  const lv = levelInfo(device)
+  const lv = levelInfo(device, cfg)
+  const thr = thresholds(cfg)
   const isPaint = dev === 'paint-01'
   const on = isPaint ? !!st?.fan?.on : (st?.window?.deg || 0) > 0
 
@@ -233,8 +230,9 @@ function RoomCard({ dev, device, link, spark, cfg, people, now }) {
       tension: 0.3,
     },
   ]
-  if (cfg?.warn != null) datasets.push(thresholdLine('Uyarı', cfg.warn, COLORS.warn, from, now))
-  if (cfg?.danger != null) datasets.push(thresholdLine('Tehlike', cfg.danger, COLORS.danger, from, now))
+  const peak = Math.max(0, ...spark.map((p) => p.filt || 0))
+  if (peak >= thr.warn * 0.6) datasets.push(thresholdLine('Uyarı', thr.warn, COLORS.warn, from, now))
+  if (peak >= thr.danger * 0.6) datasets.push(thresholdLine('Tehlike', thr.danger, COLORS.danger, from, now))
 
   return (
     <section className={`card room ${lv.cls} ${link !== 'online' ? 'stale' : ''}`}>
@@ -261,7 +259,7 @@ function RoomCard({ dev, device, link, spark, cfg, people, now }) {
           <div className="muted small">ham {tel?.raw ?? '–'}</div>
         </div>
       </div>
-      <GasScale value={tel?.filt} warn={cfg?.warn} danger={cfg?.danger} />
+      <GasScale value={tel?.filt} warn={thr.warn} danger={thr.danger} />
 
       <div className="metrics">
         <div className="metric">
@@ -297,7 +295,7 @@ function RoomCard({ dev, device, link, spark, cfg, people, now }) {
             plugins: { legend: { display: false }, tooltip: { intersect: false, mode: 'index' } },
             scales: {
               x: { ...timeScale, min: from, max: now, grid: { display: false } },
-              y: { beginAtZero: true, suggestedMax: cfg?.danger ? cfg.danger * 1.2 : 1000, ticks: { maxTicksLimit: 4 } },
+              y: { beginAtZero: true, suggestedMax: 1000, ticks: { maxTicksLimit: 4 } },
             },
           }}
         />

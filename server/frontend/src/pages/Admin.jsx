@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Eye, EyeOff } from '../icons.jsx'
 import { limitToLast, onValue, orderByChild, query, ref } from 'firebase/database'
-import { ACK, ACK_REASON, api, commandStatus, fmtTime, LEVEL, ROOM_LABEL, ROOMS } from '../api.js'
+import { ACK, ACK_REASON, api, commandStatus, DEFAULT_THR, fmtTime, LEVEL, levelOf, ROOM_LABEL, ROOMS } from '../api.js'
 import { db } from '../firebase.js'
 import { centralOnline, roomLink } from '../useLive.js'
 
@@ -82,13 +82,14 @@ function Control({ live, now }) {
       <div className="grid two">
         {ROOMS.map((dev) => {
           const st = live.devices[dev]?.state
+          const lv = levelOf(live.devices[dev], live.config[dev])
           const disabled = roomLink(live, dev, now) !== 'online'
           const manual = st?.mode === 'manual'
           return (
             <div key={dev} className="control-box">
               <div className="room-head">
                 <h3>{ROOM_LABEL[dev]}</h3>
-                <span className={`level-pill ${LEVEL[st?.level]?.cls || 'lv-none'}`}>{LEVEL[st?.level]?.label || '–'}</span>
+                <span className={`level-pill ${LEVEL[lv]?.cls || 'lv-none'}`}>{LEVEL[lv]?.label || '–'}</span>
               </div>
               {disabled && <div className="muted">Oda şu an bağlı değil, komut gönderilemez.</div>}
               <div className="row">
@@ -207,12 +208,12 @@ function ThresholdForm({ dev, cfg }) {
       <div className="form-row">
         <label>
           Uyarı
-          <input type="number" min="0" max="4095" value={form.warn} placeholder="varsayılan"
+          <input type="number" min="0" max="4095" value={form.warn} placeholder={`varsayılan ${DEFAULT_THR.warn}`}
             onChange={(e) => setForm({ ...form, warn: e.target.value })} />
         </label>
         <label>
           Tehlike
-          <input type="number" min="0" max="4095" value={form.danger} placeholder="varsayılan"
+          <input type="number" min="0" max="4095" value={form.danger} placeholder={`varsayılan ${DEFAULT_THR.danger}`}
             onChange={(e) => setForm({ ...form, danger: e.target.value })} />
         </label>
         <label>

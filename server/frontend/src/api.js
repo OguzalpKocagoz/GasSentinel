@@ -30,6 +30,23 @@ export const LEVEL = {
   fault: { label: 'Sensör arızası', cls: 'lv-fault' },
 }
 
+/** Yönetimden eşik girilmemişse sitede kullanılan varsayılan eşikler (gaz.filt, ADC 0–4095). */
+export const DEFAULT_THR = { warn: 1500, danger: 2500 }
+
+export function thresholds(cfg) {
+  return { warn: cfg?.warn ?? DEFAULT_THR.warn, danger: cfg?.danger ?? DEFAULT_THR.danger }
+}
+
+/** Seviye: cihaz gönderiyorsa onunki; göndermiyorsa son gaz değeri eşiklerle karşılaştırılır. */
+export function levelOf(device, cfg) {
+  const sent = device?.state?.level || device?.telemetry?.level
+  if (sent) return sent
+  const v = device?.telemetry?.filt
+  if (v == null) return null
+  const t = thresholds(cfg)
+  return v >= t.danger ? 'danger' : v >= t.warn ? 'warn' : 'normal'
+}
+
 export const REASON = {
   ok: 'İzin verildi',
   unknown_card: 'Tanınmayan kart',
