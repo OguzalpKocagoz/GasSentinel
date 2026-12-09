@@ -2,10 +2,12 @@
 import hmac
 import json
 import logging
+import re
 
 from fastapi import APIRouter, HTTPException, Request
 
 from ..maintenance import run_once
+from ..store import now_ms
 
 router = APIRouter(prefix="/api", tags=["sistem"])
 log = logging.getLogger("ingest-api")
@@ -13,6 +15,11 @@ log = logging.getLogger("ingest-api")
 
 def _secret_ok(given: str | None, expected: str) -> bool:
     return bool(expected) and given is not None and hmac.compare_digest(given.encode(), expected.encode())
+
+
+def _safe_key(topic: str) -> str:
+    """Firebase anahtarında yasak karakterler (. $ # [ ] /) yerine _ koyar."""
+    return re.sub(r"[.$#\[\]/]", "_", topic) or "_"
 
 
 def _first_int(d: dict, *names):
@@ -41,13 +48,28 @@ async def ingest(request: Request):
         raise HTTPException(400, "Gövde JSON değil")
     items = body if isinstance(body, list) else [body]
     results = []
+    rejected = {}
     for it in items[:100]:
         if not isinstance(it, dict):
             results.append("invalid")
             continue
-        results.append(sv.ingest.handle(
+        r = sv.ingest.handle(
             it.get("topic"), it.get("payload"),
-            broker_ts=_first_int(it, "publish_received_at", "broker_ts", "timestamp")))
+            broker_ts=_first_int(it, "publish_received_at", "broker_ts", "timestamp"))
+        results.append(r)
+        if r in ("ignored", "invalid"):
+            # Reddedilen mesajın son örneği konu başına Firebase'de tutulur (debug/rejected):
+            # firmware'de ad ya da biçim değişince ne geldiği loglara girmeden görülebilsin.
+            topic = str(it.get("topic"))[:200]
+            payload = it.get("payload")
+            payload = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+            rejected[f"debug/rejected/{_safe_key(topic)}"] = {
+                "topic": topic, "payload": payload[:500], "result": r, "ts": now_ms()}
+    if rejected:
+        try:
+            sv.store.update(rejected)
+        except Exception:  # teşhis kaydı yazılamazsa asıl işi bozmasın
+            log.exception("ingest: reddedilen mesaj kaydı yazılamadı")
     if any(r != "ok" for r in results):
         # Atlanan mesajların biçimi Vercel loglarında görünsün (EMQX ayar hatalarını bulmak için).
         log.warning("ingest: sonuç=%s gövde=%r", results, raw[:500])

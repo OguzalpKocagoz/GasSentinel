@@ -72,6 +72,27 @@ def test_esp_firmware_format_accepted(ingest, store):
     assert ingest.handle("fab/v1/mutfak-01/telemetry", '{"room":"mutfak-01","gas":1}') == "ignored"
 
 
+def test_esp_firmware_2026_12_format(ingest, store):
+    """ESP ekibinin 2026-12-09'da bildirdiği biçim: "dev" donanım adı, oda "room" alanında; kapı ayrı topic'te."""
+    payload = '{"v":1,"dev":"room-esp32-02","room":"welding-01","gas":18.50,"temp":24.40,"hum":46.80,"ms":12500}'
+    assert ingest.handle("$tenants/x/fab/v1/welding-01/telemetry", payload, received_ms=NOW) == "ok"
+    t = store.get("devices/weld-01/telemetry")
+    assert t["filt"] == 18.5 and t["temp_c"] == 24.4 and t["rh"] == 46.8
+    # topic ile alanlar hiçbir şekilde eşleşmiyorsa yine reddedilir
+    assert ingest.handle("fab/v1/welding-01/telemetry", '{"dev":"room-esp32-02","room":"paint-01","gas":1}') == "invalid"
+
+    enter = '{"v":1,"dev":"central-01","uid":"A1B2C3D4","door":2,"room":"welding-01","action":"enter","ms":15400}'
+    assert ingest.handle("fab/v1/central-01/door", enter, received_ms=NOW) == "ok"
+    log = list(store.get("access_log").values())
+    assert log[0]["uid"] == "A1B2C3D4" and log[0]["room"] == "weld-01" and log[0]["dir"] == "in" and log[0]["granted"]
+    open_ = [v for v in store.get("presence").values() if v["status"] == "open"]
+    assert len(open_) == 1 and open_[0]["room"] == "weld-01"
+
+    exit_ = enter.replace('"enter"', '"exit"').replace("15400", "25400")
+    assert ingest.handle("fab/v1/central-01/door", exit_, received_ms=NOW + 10_000) == "ok"
+    assert [v["status"] for v in store.get("presence").values()] == ["closed"]
+
+
 def test_out_of_order_state_does_not_overwrite(ingest, store):
     s = Seq()
     newer = s.env("paint-01", level="danger", mode="auto", fan={"on": True})

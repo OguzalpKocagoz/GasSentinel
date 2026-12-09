@@ -125,6 +125,15 @@ def test_ingest_endpoint(client):
         {"results": ["ok", "ignored"]}
 
 
+def test_ingest_records_rejected(client):
+    """Tanınmayan cihaz adı reddedilir ve son örneği debug/rejected altında görülür."""
+    body = {"topic": "$tenants/x/fab/v1/oda-3/telemetry", "payload": '{"room":"oda-3","gas":500}'}
+    r = client.post("/api/ingest", json=body, headers={"X-Ingest-Secret": "ing-secret"})
+    assert r.json() == {"results": ["ignored"]}
+    rec = client.store.get("debug/rejected/$tenants_x_fab_v1_oda-3_telemetry".replace("$", "_"))
+    assert rec["topic"] == body["topic"] and rec["payload"] == body["payload"] and rec["result"] == "ignored"
+
+
 def test_cron(client):
     assert client.get("/api/cron/maintenance").status_code == 401
     assert client.get("/api/cron/maintenance", headers={"Authorization": "Bearer cron-secret"}).status_code == 200

@@ -65,7 +65,9 @@ export function centralOnline(live, now = Date.now()) {
 /** Bir oda için bağlantı zinciri: panel ↔ Firebase, merkez, oda. */
 export function roomLink(live, dev, now = Date.now()) {
   if (!live.connected || !centralOnline(live, now)) return 'unknown'
-  return live.devices?.[dev]?.link?.online ? 'online' : 'offline'
+  const d = live.devices?.[dev]
+  // Firmware oda durumu (status) göndermeyebilir: son 1 dakikada ölçüm geldiyse oda bağlıdır.
+  return now - (d?.last_seen_ms || 0) < SILENCE_MS ? 'online' : 'offline'
 }
 
 /** Odada olduğunu bildirenler (8 saatten eski açık oturumlar sayılmaz). */

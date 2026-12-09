@@ -18,7 +18,7 @@ log = logging.getLogger("ingest")
 
 # EMQX Cloud Serverless, kurallara giden topic'in başına kiracı ön eki ekler:
 #   $tenants/<deployment>/fab/v1/...  → ön ek yok sayılır.
-TOPIC_RE = re.compile(r"^(?:\$tenants/[^/]+/)?fab/v1/([A-Za-z0-9_-]+)/(status|telemetry|state|event|cmd/ack)$")
+TOPIC_RE = re.compile(r"^(?:\$tenants/[^/]+/)?fab/v1/([A-Za-z0-9_-]+)/(status|telemetry|state|event|door|cmd/ack)$")
 
 
 def canonical_dev(name) -> str | None:
@@ -37,16 +37,24 @@ def canonical_dev(name) -> str | None:
     return None
 
 
-def normalize(kind: str, msg: dict) -> dict:
-    """Protokolden küçük sapmaları kabul et: "room" → "dev", "gas": 560 → {"raw","filt"},
-    "temp"/"hum" → "temp_c"/"rh", "v" yoksa 1."""
+def normalize(kind: str, msg: dict, topic_dev: str | None = None) -> dict:
+    """Protokolden sapmaları kabul et:
+      - cihaz adı "dev", "room", "device" ya da "id" alanından gelebilir; topic'teki cihazla eşleşen
+        alan esas alınır (ör. {"dev":"room-esp32-02","room":"welding-01"} → weld-01),
+      - "gas": 560 → {"raw","filt"}, "temp"/"hum" → "temp_c"/"rh", "v" yoksa 1,
+      - fab/v1/central-01/door {"uid","room","action":"enter|exit"} → access olayı."""
     msg = dict(msg)
     msg.setdefault("v", 1)
-    if "dev" not in msg:
-        for alt in ("room", "device", "id"):
-            if alt in msg:
-                msg["dev"] = msg[alt]
-                break
+    names = [msg.get(k) for k in ("dev", "room", "device", "id") if k in msg]
+    if topic_dev and any(canonical_dev(n) == topic_dev for n in names):
+        msg["dev"] = topic_dev
+    elif names:
+        msg["dev"] = canonical_dev(names[0]) or names[0]
+    if kind == "door":
+        action = str(msg.get("action", "")).lower()
+        msg.update(type="access", room=canonical_dev(msg.get("room")),
+                   dir={"enter": "in", "in": "in", "exit": "out", "out": "out"}.get(action),
+                   granted=msg.get("granted", True))
     if kind == "telemetry":
         g = msg.get("gas")
         if isinstance(g, (int, float)) and not isinstance(g, bool):
@@ -108,8 +116,7 @@ class Ingest:
                 log.warning("geçersiz JSON: %s", topic)
                 return "invalid"
         if isinstance(msg, dict):
-            msg = normalize(kind, msg)
-            msg["dev"] = canonical_dev(msg.get("dev")) or msg.get("dev")
+            msg = normalize(kind, msg, dev)
         if not isinstance(msg, dict) or msg.get("v") != 1 or msg.get("dev") != dev:
             log.warning("sözleşmeye uymayan mesaj: %s %r", topic, msg)
             return "invalid"
@@ -117,7 +124,7 @@ class Ingest:
         ord_ = _int(broker_ts) or now
         ts, ts_src = self._resolve_ts(msg, now)
         handler = {"status": self._status, "telemetry": self._telemetry, "state": self._state,
-                   "event": self._event, "cmd/ack": self._ack}[kind]
+                   "event": self._event, "door": self._event, "cmd/ack": self._ack}[kind]
         try:
             handler(dev, msg, ts, ts_src, now, ord_)
         except _Skip as s:
