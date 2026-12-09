@@ -28,21 +28,21 @@
 
 /* Tema index.html'deki betikle (kayıtlı seçim, yoksa sistem ayarı) ve üst çubuktaki düğmeyle seçilir. */
 :root[data-theme='dark'] {
-  --bg: #141519;
-  --soft: #1c1d22;
-  --soft-2: #24262c;
-  --ink: #f1f0ec;
-  --muted: #9a9ca3;
-  --line: #2c2e35;
-  --ok: #3ec07d;
-  --ok-tint: #17291f;
-  --warn: #f29b30;
-  --warn-tint: #2e2314;
-  --danger: #f2554c;
-  --danger-tint: #33191a;
-  --fault: #a985ec;
-  --fault-tint: #251d33;
-  --accent: #f1f0ec;
+  --bg: #24262c;
+  --soft: #2c2f36;
+  --soft-2: #353840;
+  --ink: #eeede9;
+  --muted: #a7aab1;
+  --line: #3d4049;
+  --ok: #46c585;
+  --ok-tint: #263a30;
+  --warn: #f3a240;
+  --warn-tint: #3d3224;
+  --danger: #f2625a;
+  --danger-tint: #432a2b;
+  --fault: #b195ee;
+  --fault-tint: #352d45;
+  --accent: #eeede9;
   color-scheme: dark;
 }
 
@@ -270,6 +270,12 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
 .login { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; padding: 28px; }
 .login .brand { margin-bottom: 6px; }
 .login p { margin: 0 0 6px; color: var(--muted); font-size: 15px; }
+.pw-field { position: relative; display: block; }
+.pw-field input { padding-right: 40px !important; }
+.pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border: 0; background: none; padding: 6px; cursor: pointer; color: var(--muted); line-height: 0; border-radius: 7px; }
+.pw-eye:hover { color: var(--ink); }
+.icon-btn { padding: 6px; display: inline-grid; place-items: center; line-height: 0; color: var(--muted); }
+.icon-btn:hover:not(:disabled) { color: var(--ink); }
 .login-theme { position: fixed; top: 12px; right: 12px; }
 .login-seg { display: flex; }
 .login-seg button { flex: 1; }

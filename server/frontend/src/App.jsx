@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { api } from './api.js'
 import { auth, firebaseConfigured } from './firebase.js'
-import { Brand } from './icons.jsx'
+import { Brand, Moon, Sun } from './icons.jsx'
 import { centralOnline, useLive, useNow } from './useLive.js'
 import Login, { readMode } from './pages/Login.jsx'
 import Dashboard from './pages/Dashboard.jsx'
@@ -86,8 +86,14 @@ export function ThemeToggle() {
     setTheme(next)
   }
   return (
-    <button type="button" className="btn ghost small" onClick={toggle} title="Temayı değiştir">
-      {theme === 'dark' ? 'Aydınlık tema' : 'Karanlık tema'}
+    <button
+      type="button"
+      className="btn ghost small icon-btn"
+      onClick={toggle}
+      title={theme === 'dark' ? 'Aydınlık tema' : 'Karanlık tema'}
+      aria-label={theme === 'dark' ? 'Aydınlık temaya geç' : 'Karanlık temaya geç'}
+    >
+      {theme === 'dark' ? <Sun /> : <Moon />}
     </button>
   )
 }

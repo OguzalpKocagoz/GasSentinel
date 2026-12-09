@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Eye, EyeOff } from '../icons.jsx'
 import { limitToLast, onValue, orderByChild, query, ref } from 'firebase/database'
 import { ACK, ACK_REASON, api, commandStatus, fmtTime, LEVEL, ROOM_LABEL, ROOMS } from '../api.js'
 import { db } from '../firebase.js'
@@ -52,7 +53,6 @@ function useFirebaseList(path, orderKey, limit) {
 function Control({ live, now }) {
   const cmds = useFirebaseList('commands', 'created_ms', 8)
   const [flash, show] = useFlash()
-  const [deg, setDeg] = useState(90)
 
   const send = async (dev, cmd, args = {}) => {
     try {
@@ -110,13 +110,10 @@ function Control({ live, now }) {
                 </div>
               ) : (
                 <div className="row">
-                  <span className="label">Pencere: {st?.window ? `${st.window.deg}°` : '–'}</span>
-                  <div className="inline">
-                    <input type="range" min="0" max="90" step="5" value={deg} onChange={(e) => setDeg(+e.target.value)}
-                      aria-label="Pencere açısı" />
-                    <span className="mono">{deg}°</span>
-                    <button className="btn small" disabled={disabled || !manual}
-                      onClick={() => send(dev, 'set_window', { deg })}>Uygula</button>
+                  <span className="label">Pencere: {st?.window ? (st.window.deg > 0 ? 'Açık' : 'Kapalı') : '–'}</span>
+                  <div className="seg">
+                    <button disabled={disabled || !manual} onClick={() => send(dev, 'set_window', { deg: 90 })}>Aç</button>
+                    <button disabled={disabled || !manual} onClick={() => send(dev, 'set_window', { deg: 0 })}>Kapat</button>
                   </div>
                 </div>
               )}
@@ -355,6 +352,7 @@ function Cards({ live }) {
 function Users({ me }) {
   const [users, setUsers] = useState([])
   const [form, setForm] = useState({ email: '', password: '', role: 'viewer' })
+  const [showPw, setShowPw] = useState(false)
   const [flash, show] = useFlash()
 
   const load = useCallback(() => api('/api/users').then(setUsers).catch((e) => show(e.message, 'error')), [show])
@@ -389,8 +387,14 @@ function Users({ me }) {
         </label>
         <label>
           Parola (en az 8)
-          <input type="password" value={form.password} autoComplete="new-password"
-            onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          <span className="pw-field">
+            <input type={showPw ? 'text' : 'password'} value={form.password} autoComplete="new-password"
+              onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            <button type="button" className="pw-eye" onClick={() => setShowPw((v) => !v)}
+              title={showPw ? 'Parolayı gizle' : 'Parolayı göster'} aria-label={showPw ? 'Parolayı gizle' : 'Parolayı göster'}>
+              {showPw ? <EyeOff /> : <Eye />}
+            </button>
+          </span>
         </label>
         <label>
           Rol

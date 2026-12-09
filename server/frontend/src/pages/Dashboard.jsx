@@ -26,7 +26,7 @@ function levelInfo(device) {
 function actuatorText(dev, st) {
   if (dev === 'paint-01') return st?.fan ? (st.fan.on ? 'Fan açık' : 'Fan kapalı') : 'Fan –'
   if (!st?.window) return 'Pencere –'
-  return st.window.deg === 0 ? 'Pencere kapalı' : `Pencere ${st.window.deg}°`
+  return st.window.deg > 0 ? 'Pencere açık' : 'Pencere kapalı'
 }
 
 export default function Dashboard({ live, now }) {
@@ -146,7 +146,7 @@ function FloorPlan({ live, now }) {
     const on = isPaint ? !!d?.state?.fan?.on : (d?.state?.window?.deg || 0) > 0
     const actLabel = isPaint
       ? d?.state?.fan ? (on ? 'açık' : 'kapalı') : '–'
-      : d?.state?.window ? `${d.state.window.deg}°` : '–'
+      : d?.state?.window ? (on ? 'açık' : 'kapalı') : '–'
     return (
       <div className={`zone ${lv.cls} ${link !== 'online' ? 'stale' : ''}`}>
         <div className="zone-head">
@@ -159,7 +159,7 @@ function FloorPlan({ live, now }) {
         </div>
         <div className="zone-meta">
           <span className={on ? 'on' : ''} title={actuatorText(dev, d?.state)}>
-            {isPaint ? <Fan spinning={on} /> : <Window deg={d?.state?.window?.deg || 0} />}
+            {isPaint ? <Fan spinning={on} /> : <Window deg={on ? 90 : 0} />}
             {actLabel}
           </span>
           <span title="Odada olduğunu bildiren kişi sayısı">
@@ -277,7 +277,7 @@ function RoomCard({ dev, device, link, spark, cfg, people, now }) {
           </div>
         </div>
         <div className={`metric ${on ? 'on' : ''}`}>
-          {isPaint ? <Fan spinning={on} /> : <Window deg={st?.window?.deg || 0} />}
+          {isPaint ? <Fan spinning={on} /> : <Window deg={on ? 90 : 0} />}
           <div>
             <div className="value">{actuatorText(dev, st).replace(/^(Fan|Pencere) /, '')}</div>
             <div className="label">

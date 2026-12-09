@@ -244,7 +244,7 @@ function LogView({ tab, span }) {
                       ? `Fan ${a.value ? 'açıldı' : 'kapandı'}`
                       : a.value === 0
                         ? 'Pencere kapandı'
-                        : `Pencere ${a.value}° açıldı`}
+                        : 'Pencere açıldı'}
                   </td>
                   <td>{CAUSE[a.cause] || a.cause || '–'}</td>
                 </tr>
