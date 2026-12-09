@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { signInWithEmailAndPassword } from 'firebase/auth'
 import { auth } from '../firebase.js'
-import { Brand } from '../icons.jsx'
+import { Brand, Eye, EyeOff } from '../icons.jsx'
 
 const ERRORS = {
   'auth/invalid-credential': 'E-posta veya parola hatalı',
@@ -23,6 +23,7 @@ export default function Login({ initialError = '' }) {
   const [mode, setMode] = useState(readMode)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPw, setShowPw] = useState(false)
   const [error, setError] = useState(initialError)
   const [busy, setBusy] = useState(false)
 
@@ -66,12 +67,18 @@ export default function Login({ initialError = '' }) {
         </label>
         <label>
           Parola
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-          />
+          <span className="pw-field">
+            <input
+              type={showPw ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+            />
+            <button type="button" className="pw-eye" onClick={() => setShowPw((v) => !v)}
+              title={showPw ? 'Parolayı gizle' : 'Parolayı göster'} aria-label={showPw ? 'Parolayı gizle' : 'Parolayı göster'}>
+              {showPw ? <EyeOff /> : <Eye />}
+            </button>
+          </span>
         </label>
         {error && <div className="error">{error}</div>}
         <button className="btn primary" disabled={busy || !email || !password}>
