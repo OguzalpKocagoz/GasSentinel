@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { api } from './api.js'
 import { auth, firebaseConfigured } from './firebase.js'
+import { Brand } from './icons.jsx'
 import { centralOnline, useLive, useNow } from './useLive.js'
 import Login from './pages/Login.jsx'
 import Dashboard from './pages/Dashboard.jsx'
@@ -87,9 +88,7 @@ function Shell({ user, onLogout }) {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
-          <span className="logo">◆</span> Akıllı Fabrika
-        </div>
+        <Brand />
         <nav className="tabs">
           {visible.map((t) => (
             <button key={t.id} className={active === t.id ? 'tab on' : 'tab'} onClick={() => choose(t.id)}>

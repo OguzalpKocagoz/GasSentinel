@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { signInWithEmailAndPassword } from 'firebase/auth'
 import { auth } from '../firebase.js'
+import { Brand } from '../icons.jsx'
 
 const ERRORS = {
   'auth/invalid-credential': 'E-posta veya parola hatalı',
@@ -31,10 +32,8 @@ export default function Login({ initialError = '' }) {
   return (
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
-        <h1>
-          <span className="logo">◆</span> Akıllı Fabrika
-        </h1>
-        <p className="muted">Gaz maruziyet ve personel takip paneli</p>
+        <Brand />
+        <p className="muted">Panele erişmek için yöneticinin verdiği hesapla giriş yapın.</p>
         <label>
           E-posta
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" autoFocus />

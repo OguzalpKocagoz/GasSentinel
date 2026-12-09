@@ -17,7 +17,7 @@ ChartJS.defaults.color = '#8a909a'
 ChartJS.defaults.borderColor = 'rgba(138,144,154,0.18)'
 
 export const COLORS = {
-  gas: '#3b82f6',
+  gas: '#3884ff',
   gasMax: 'rgba(59,130,246,0.35)',
   temp: '#e0803a',
   rh: '#14a38b',
