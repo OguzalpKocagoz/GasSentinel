@@ -22,7 +22,7 @@ export const Brand = () => (
     </span>
     <span>
       <div className="brand-name">GasSentinel</div>
-      <div className="brand-sub">Akıllı Fabrika · gaz ve personel takibi</div>
+      <div className="brand-sub">Akıllı fabrika gaz takibi</div>
     </span>
   </div>
 )

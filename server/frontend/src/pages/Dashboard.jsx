@@ -1,7 +1,12 @@
 import { Line } from 'react-chartjs-2'
 import { fmtAgo, fmtTime, LEVEL, personName, REASON, ROOM_LABEL, ROOMS } from '../api.js'
 import { COLORS, thresholdLine, timeScale } from '../charts.js'
-import { Card, Chip, Drop, Fan, Signal, Thermo, Users, Window } from '../icons.jsx'
+import { Chip, Fan, Signal, Users, Window } from '../icons.jsx'
+
+/** Grafik çizgisi temanın yazı rengiyle çizilir (canvas CSS değişkeni okuyamaz). */
+function inkColor() {
+  return getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#18191d'
+}
 import { centralOnline, inside, roomLink } from '../useLive.js'
 
 const ALARM = ['danger', 'warn', 'fault']
@@ -70,10 +75,7 @@ export default function Dashboard({ live, now }) {
 
       <div className="grid two">
         <section className="card">
-          <div className="card-title">
-            <Chip />
-            <h2>Merkez kontrol</h2>
-          </div>
+          <h2 className="card-title">Merkez kontrol</h2>
           <CentralInfo live={live} now={now} />
           {alarms.length > 0 && (
             <>
@@ -93,10 +95,7 @@ export default function Dashboard({ live, now }) {
           )}
         </section>
         <section className="card">
-          <div className="card-title">
-            <Users />
-            <h2>Odalardaki kişiler</h2>
-          </div>
+          <h2 className="card-title">Odalardaki kişiler</h2>
           <p className="hint">Kartını okutup oda butonuna basan kişiler (beyan edilen bulunma).</p>
           {ROOMS.map((dev) => {
             const people = inside(live, dev, now)
@@ -126,10 +125,7 @@ export default function Dashboard({ live, now }) {
       </div>
 
       <section className="card">
-        <div className="card-title">
-          <Card />
-          <h2>Son RFID işlemleri</h2>
-        </div>
+        <h2 className="card-title">Son RFID işlemleri</h2>
         <AccessTable rows={live.access} />
       </section>
     </div>
@@ -229,15 +225,8 @@ function RoomCard({ dev, device, link, spark, cfg, people, now }) {
     {
       label: 'Gaz',
       data: spark.map((p) => ({ x: p.ts, y: p.filt })),
-      borderColor: COLORS.gas,
-      backgroundColor: (ctx) => {
-        const { chart } = ctx
-        if (!chart.chartArea) return 'rgba(56,132,255,0.12)'
-        const g = chart.ctx.createLinearGradient(0, chart.chartArea.top, 0, chart.chartArea.bottom)
-        g.addColorStop(0, 'rgba(56,132,255,0.35)')
-        g.addColorStop(1, 'rgba(56,132,255,0)')
-        return g
-      },
+      borderColor: inkColor(),
+      backgroundColor: 'rgba(255,204,47,0.28)',
       fill: true,
       pointRadius: 0,
       borderWidth: 2,
@@ -276,14 +265,12 @@ function RoomCard({ dev, device, link, spark, cfg, people, now }) {
 
       <div className="metrics">
         <div className="metric">
-          <Thermo />
           <div>
             <div className="value">{tel?.temp_c != null ? `${tel.temp_c.toFixed(1)}°C` : '–'}</div>
             <div className="label">Sıcaklık</div>
           </div>
         </div>
         <div className="metric">
-          <Drop />
           <div>
             <div className="value">{tel?.rh != null ? `%${Math.round(tel.rh)}` : '–'}</div>
             <div className="label">Nem</div>
@@ -295,7 +282,7 @@ function RoomCard({ dev, device, link, spark, cfg, people, now }) {
             <div className="value">{actuatorText(dev, st).replace(/^(Fan|Pencere) /, '')}</div>
             <div className="label">
               {isPaint ? 'Fan' : 'Pencere'}
-              {st?.mode === 'manual' ? ' · manuel' : st?.mode === 'auto' ? ' · otomatik' : ''}
+              {st?.mode === 'manual' ? ', manuel' : st?.mode === 'auto' ? ', otomatik' : ''}
             </div>
           </div>
         </div>
@@ -317,7 +304,7 @@ function RoomCard({ dev, device, link, spark, cfg, people, now }) {
       </div>
       <div className="room-foot">
         <span>
-          <Users /> Odada {people.length} kişi
+          Odada {people.length} kişi
         </span>
         <span className="muted">son 10 dakika</span>
       </div>
