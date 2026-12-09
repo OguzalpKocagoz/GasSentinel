@@ -61,8 +61,35 @@ export default function App() {
       </div>
     )
   if (user === undefined) return <div className="center muted">Yükleniyor…</div>
-  if (!user) return <Login initialError={error} />
+  if (!user)
+    return (
+      <>
+        <Login initialError={error} />
+        <div className="login-theme">
+          <ThemeToggle />
+        </div>
+      </>
+    )
   return <Shell user={user} onLogout={() => signOut(auth)} />
+}
+
+export function ThemeToggle() {
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'light')
+  const toggle = () => {
+    const next = theme === 'dark' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    try {
+      localStorage.setItem('fab.theme', next)
+    } catch {
+      /* depolama kapalı olabilir */
+    }
+    setTheme(next)
+  }
+  return (
+    <button type="button" className="btn ghost small" onClick={toggle} title="Temayı değiştir">
+      {theme === 'dark' ? 'Aydınlık tema' : 'Karanlık tema'}
+    </button>
+  )
 }
 
 function Badge({ ok, unknown, label, title }) {
@@ -115,6 +142,7 @@ function Shell({ user, onLogout }) {
             {user.email}
             {isAdmin ? ' (yönetici)' : ' (personel)'}
           </span>
+          <ThemeToggle />
           <button className="btn ghost small" onClick={onLogout}>
             Çıkış
           </button>
