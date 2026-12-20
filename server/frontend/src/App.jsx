@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut } from 'firebase/auth'
 import { AlarmBanner, SoundToggle, useAlarm } from './Alarm.jsx'
 import { api, ROLE_LABEL, roomsOf } from './api.js'
 import { auth, firebaseConfigured } from './firebase.js'
+import ErrorBoundary from './ErrorBoundary.jsx'
 import { Brand, Moon, Sun } from './icons.jsx'
 import { centralOnline, useLive, useNow } from './useLive.js'
 import Login, { readMode } from './pages/Login.jsx'
@@ -164,15 +165,17 @@ function Shell({ user, onLogout }) {
       </header>
       <main className="content">
         <AlarmBanner live={live} rooms={rooms} now={now} alarm={alarm} />
-        {!live.loaded ? (
-          <div className="center muted">Veriler alınıyor…</div>
-        ) : active === 'dash' ? (
-          <Dashboard live={live} now={now} rooms={rooms} />
-        ) : active === 'history' ? (
-          <History rooms={rooms} isAdmin={isAdmin} />
-        ) : (
-          <Admin live={live} user={user} now={now} />
-        )}
+        <ErrorBoundary key={active}>
+          {!live.loaded ? (
+            <div className="center muted">Veriler alınıyor…</div>
+          ) : active === 'dash' ? (
+            <Dashboard live={live} now={now} rooms={rooms} />
+          ) : active === 'history' ? (
+            <History rooms={rooms} isAdmin={isAdmin} />
+          ) : (
+            <Admin live={live} user={user} now={now} />
+          )}
+        </ErrorBoundary>
       </main>
     </div>
   )

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Line } from 'react-chartjs-2'
 import { get, ref } from 'firebase/database'
 import { ACK, ACK_REASON, CAUSE, commandStatus, fmtInside, fmtTime, LEVEL, personName, ROOM_LABEL } from '../api.js'
+import ErrorBoundary from '../ErrorBoundary.jsx'
 import TableWrap from '../TableWrap.jsx'
 import { COLORS, thresholdLine, timeScale } from '../charts.js'
 import * as data from '../data.js'
@@ -159,7 +160,10 @@ export default function History({ rooms, isAdmin }) {
             </button>
           ))}
         </div>
-        <LogView tab={logTab} span={span} room={isAdmin ? null : rooms[0]} />
+        {/* key: sekme değişince önceki sekmenin kayıtları yeni tabloya düşmesin */}
+        <ErrorBoundary key={logTab}>
+          <LogView tab={logTab} span={span} room={isAdmin ? null : rooms[0]} />
+        </ErrorBoundary>
       </section>
     </div>
   )
