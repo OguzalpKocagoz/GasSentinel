@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { signInWithEmailAndPassword } from 'firebase/auth'
 import { auth } from '../firebase.js'
-import { BrandFull, Eye, EyeOff } from '../icons.jsx'
+import { Brand, Eye, EyeOff } from '../icons.jsx'
 
 const ERRORS = {
   'auth/invalid-credential': 'E-posta veya parola hatalı',
@@ -54,7 +54,7 @@ export default function Login({ rejection }) {
   return (
     <div className="login-wrap">
       <form className="card login" onSubmit={submit}>
-        <BrandFull />
+        <Brand large />
         <div className="seg login-seg" role="tablist">
           <button type="button" className={mode === 'staff' ? 'on' : ''} onClick={() => setMode('staff')}>
             Personel girişi

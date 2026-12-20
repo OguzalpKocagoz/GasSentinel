@@ -1,9 +1,5 @@
 import iconLight from './assets/logo-icon-light.webp'
 import iconDark from './assets/logo-icon-dark.webp'
-import wordLight from './assets/logo-word-light.webp'
-import wordDark from './assets/logo-word-dark.webp'
-import fullLight from './assets/logo-full-light.webp'
-import fullDark from './assets/logo-full-dark.webp'
 
 // Panelde kullanılan küçük satır içi simgeler (ek paket gerektirmez).
 const base = {
@@ -26,16 +22,13 @@ const Themed = ({ light, dark, className, alt = '' }) => (
   </>
 )
 
-/** Üst bar: simge + yazı. */
-export const Brand = () => (
-  <div className="brand">
+/** Logo simgesi ve sitenin kendi yazı tipiyle isim. Giriş ekranında `large`. */
+export const Brand = ({ large }) => (
+  <div className={large ? 'brand large' : 'brand'}>
     <Themed className="brand-icon" light={iconLight} dark={iconDark} />
-    <Themed className="brand-word" light={wordLight} dark={wordDark} alt="GasSentinel" />
+    <span className="brand-word">GasSentinel</span>
   </div>
 )
-
-/** Giriş ekranı: logonun tamamı. */
-export const BrandFull = () => <Themed className="brand-full" light={fullLight} dark={fullDark} alt="GasSentinel: Detect, Alert, Protect" />
 
 export const Bell = (p) => (
   <svg {...base} {...p}>
