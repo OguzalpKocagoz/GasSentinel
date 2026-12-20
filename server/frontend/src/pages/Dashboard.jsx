@@ -1,5 +1,6 @@
 import { Line } from 'react-chartjs-2'
-import { fmtAgo, fmtTime, LEVEL, levelOf, personName, REASON, ROOM_LABEL, ROOMS, thresholds } from '../api.js'
+import { fmtAgo, fmtInside, fmtTime, LEVEL, levelOf, personName, REASON, ROOM_LABEL, thresholds } from '../api.js'
+import TableWrap from '../TableWrap.jsx'
 import { COLORS, thresholdLine, timeScale } from '../charts.js'
 import { Chip, Fan, Signal, Users, Window } from '../icons.jsx'
 
@@ -26,8 +27,9 @@ function actuatorText(dev, st) {
   return st.window.deg > 0 ? 'Pencere açık' : 'Pencere kapalı'
 }
 
-export default function Dashboard({ live, now }) {
-  const alarming = ROOMS.filter((d) => ALARM.includes(levelOf(live.devices[d], live.config[d])))
+/** rooms: hesabın görebildiği odalar (yönetici: ikisi, boyacı/kaynakçı: kendi odası). */
+export default function Dashboard({ live, now, rooms }) {
+  const alarming = rooms.filter((d) => ALARM.includes(levelOf(live.devices[d], live.config[d])))
   const alarms = live.events.filter((e) => e.type === 'alarm').slice(0, 5)
   const danger = alarming.some((d) => levelOf(live.devices[d], live.config[d]) === 'danger')
 
@@ -53,10 +55,10 @@ export default function Dashboard({ live, now }) {
         </section>
       )}
 
-      <FloorPlan live={live} now={now} />
+      <FloorPlan live={live} now={now} rooms={rooms} />
 
-      <div className="grid rooms">
-        {ROOMS.map((dev) => (
+      <div className={`grid rooms ${rooms.length === 1 ? 'one' : ''}`}>
+        {rooms.map((dev) => (
           <RoomCard
             key={dev}
             dev={dev}
@@ -92,9 +94,9 @@ export default function Dashboard({ live, now }) {
           )}
         </section>
         <section className="card">
-          <h2 className="card-title">Odalardaki kişiler</h2>
-          <p className="hint">Kartını okutup oda butonuna basan kişiler (beyan edilen bulunma).</p>
-          {ROOMS.map((dev) => {
+          <h2 className="card-title">Şu an içeride</h2>
+          <p className="hint">Kartını okutup giren ve henüz çıkış yapmayan kişiler.</p>
+          {rooms.map((dev) => {
             const people = inside(live, dev, now)
             return (
               <div key={dev} className="presence-room">
@@ -109,8 +111,11 @@ export default function Dashboard({ live, now }) {
                     {people.map((p) => (
                       <li key={p.id}>
                         <span className="avatar">{personName(p).slice(0, 1).toUpperCase()}</span>
-                        <span className="grow">{personName(p)}</span>
-                        <span className="muted small">{fmtAgo(p.in_ts, now)} girdi</span>
+                        <span className="grow">
+                          {personName(p)}
+                          <span className="muted small since">giriş {fmtTime(p.in_ts)}</span>
+                        </span>
+                        <b className="num">{fmtInside(now - p.in_ts)}</b>
                       </li>
                     ))}
                   </ul>
@@ -122,7 +127,7 @@ export default function Dashboard({ live, now }) {
       </div>
 
       <section className="card">
-        <h2 className="card-title">Son RFID işlemleri</h2>
+        <h2 className="card-title">Son kart okutmaları</h2>
         <AccessTable rows={live.access} />
       </section>
     </div>
@@ -130,7 +135,7 @@ export default function Dashboard({ live, now }) {
 }
 
 /** Maketin üstten görünümü: Boya odası | Merkez | Kaynak odası. */
-function FloorPlan({ live, now }) {
+function FloorPlan({ live, now, rooms }) {
   const central = live.devices['central-01']
   const cOnline = centralOnline(live, now)
   const zone = (dev) => {
@@ -168,8 +173,8 @@ function FloorPlan({ live, now }) {
     )
   }
   return (
-    <section className="floor" aria-label="Tesis haritası">
-      {zone('paint-01')}
+    <section className={`floor ${rooms.length === 1 ? 'one' : ''}`} aria-label="Tesis haritası">
+      {rooms.includes('paint-01') && zone('paint-01')}
       <div className={`zone hub ${cOnline ? 'online' : 'offline'}`}>
         <div className="zone-head">
           <span className="zone-name">Merkez kontrol</span>
@@ -183,7 +188,7 @@ function FloorPlan({ live, now }) {
           <span className="muted">son veri {fmtAgo(central?.last_seen_ms, now)}</span>
         </div>
       </div>
-      {zone('weld-01')}
+      {rooms.includes('weld-01') && zone('weld-01')}
     </section>
   )
 }
@@ -348,14 +353,14 @@ function CentralInfo({ live, now }) {
 export function AccessTable({ rows }) {
   if (!rows.length) return <div className="empty">Henüz kart okutulmadı</div>
   return (
-    <div className="table-wrap">
+    <TableWrap>
       <table>
         <thead>
           <tr>
             <th>Zaman</th>
             <th>Kişi / kart</th>
             <th>Oda</th>
-            <th className="hide-sm">Yön</th>
+            <th>Yön</th>
             <th>Sonuç</th>
           </tr>
         </thead>
@@ -372,7 +377,7 @@ export function AccessTable({ rows }) {
               </td>
               <td>{a.card_name || <span className="mono">{a.uid}</span>}</td>
               <td>{ROOM_LABEL[a.room] || '–'}</td>
-              <td className="hide-sm">{a.dir === 'in' ? 'Giriş' : a.dir === 'out' ? 'Çıkış' : '–'}</td>
+              <td>{a.dir === 'in' ? 'Giriş' : a.dir === 'out' ? 'Çıkış' : '–'}</td>
               <td>
                 <span className={`result ${a.granted ? 'ok' : 'bad'}`}>{REASON[a.reason] || a.reason}</span>
               </td>
@@ -380,6 +385,6 @@ export function AccessTable({ rows }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableWrap>
   )
 }

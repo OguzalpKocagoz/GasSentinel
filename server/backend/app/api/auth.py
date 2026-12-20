@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api", tags=["hesap"])
 class UserIn(BaseModel):
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     password: str | None = Field(None, min_length=8, max_length=128)
-    role: str = "viewer"
+    role: str
 
 
 @router.get("/me")
@@ -27,14 +27,16 @@ def list_users(request: Request, _=Depends(admin_user)):
 
 
 @router.post("/users")
-def upsert_user(body: UserIn, request: Request, _=Depends(admin_user)):
+def upsert_user(body: UserIn, request: Request, user=Depends(admin_user)):
     """Var olan e-posta: rolü (ve verildiyse parolası) güncellenir. Yoksa hesap oluşturulur."""
     if body.role not in ROLES:
-        raise HTTPException(400, "Rol admin ya da viewer olmalı")
+        raise HTTPException(400, "Rol admin, painter ya da welder olmalı")
     sv = request.app.state.services()
     email = body.email.strip().lower()
     uid = sv.identity.find_uid(email)
     if uid:
+        if uid == user["uid"] and body.role != "admin":
+            raise HTTPException(400, "Kendi yönetici yetkinizi kaldıramazsınız")
         if body.password:
             sv.identity.update_password(uid, body.password)
     else:

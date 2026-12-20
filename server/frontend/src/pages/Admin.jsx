@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Eye, EyeOff } from '../icons.jsx'
 import { limitToLast, onValue, orderByChild, query, ref } from 'firebase/database'
-import { ACK, ACK_REASON, api, commandStatus, DEFAULT_THR, fmtTime, LEVEL, levelOf, ROOM_LABEL, ROOMS } from '../api.js'
+import { ACK, ACK_REASON, api, commandStatus, DEFAULT_THR, fmtTime, LEVEL, levelOf, ROLE_LABEL, ROOM_LABEL, ROOMS } from '../api.js'
+import TableWrap from '../TableWrap.jsx'
 import { db } from '../firebase.js'
 import { centralOnline, roomLink } from '../useLive.js'
 
@@ -132,7 +133,7 @@ function Control({ live, now }) {
         </span>
       </div>
       {cmds.length > 0 && (
-        <div className="table-wrap">
+        <TableWrap>
           <table>
             <thead>
               <tr><th>Zaman</th><th>Cihaz</th><th>Komut</th><th>Sonuç</th></tr>
@@ -153,7 +154,7 @@ function Control({ live, now }) {
               })}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </section>
   )
@@ -313,7 +314,7 @@ function Cards({ live }) {
       {rows.length === 0 ? (
         <div className="muted pad">Kayıtlı kart yok</div>
       ) : (
-        <div className="table-wrap">
+        <TableWrap>
           <table>
             <thead>
               <tr><th>İsim</th><th>UID</th>{ROOMS.map((r) => <th key={r}>{ROOM_LABEL[r]}</th>)}<th>Aktif</th><th /></tr>
@@ -342,7 +343,7 @@ function Cards({ live }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </section>
   )
@@ -352,7 +353,7 @@ function Cards({ live }) {
 
 function Users({ me }) {
   const [users, setUsers] = useState([])
-  const [form, setForm] = useState({ email: '', password: '', role: 'viewer' })
+  const [form, setForm] = useState({ email: '', password: '', role: 'painter' })
   const [showPw, setShowPw] = useState(false)
   const [flash, show] = useFlash()
 
@@ -366,19 +367,29 @@ function Users({ me }) {
     try {
       await api('/api/users', { method: 'POST', body: { ...form, password: form.password || null } })
       show(`${form.email} kaydedildi.`)
-      setForm({ email: '', password: '', role: 'viewer' })
+      setForm({ email: '', password: '', role: 'painter' })
       load()
     } catch (err) {
       show(err.message, 'error')
     }
   }
 
+  const setRole = async (u, role) => {
+    try {
+      await api('/api/users', { method: 'POST', body: { email: u.email, role } })
+      show(`${u.email} artık ${ROLE_LABEL[role]}.`)
+    } catch (err) {
+      show(err.message, 'error')
+    }
+    load()
+  }
+
   return (
     <section className="card">
       <h2>Panel kullanıcıları</h2>
       <p className="hint">
-        Personel odaları ve geçmişi görebilir; yönetici ayrıca eşik, kart ve komut gönderebilir. Var olan bir e-posta girilirse rolü
-        güncellenir (parola girilirse o da değişir).
+        Boyacı yalnızca boya odasını ve fanı, kaynakçı yalnızca kaynak odasını ve pencereyi görür. Yönetici hepsini görür ve
+        ayarları değiştirir. Var olan bir e-posta girilirse rolü güncellenir (parola girilirse o da değişir).
       </p>
       {flash}
       <form className="form-row" onSubmit={add}>
@@ -400,7 +411,8 @@ function Users({ me }) {
         <label>
           Rol
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-            <option value="viewer">Personel</option>
+            <option value="painter">Boyacı</option>
+            <option value="welder">Kaynakçı</option>
             <option value="admin">Yönetici</option>
           </select>
         </label>
@@ -411,13 +423,22 @@ function Users({ me }) {
       <ul className="list">
         {users.map((u) => (
           <li key={u.uid} className="row">
-            <span>{u.email || u.uid} <span className="muted">· {u.role === 'admin' ? 'yönetici' : 'personel'}</span></span>
+            <span className="grow">{u.email || u.uid}{u.uid === me.uid && <span className="muted"> · yönetici (siz)</span>}</span>
             {u.uid !== me.uid && (
+              <span className="user-actions">
+              <select value={ROLE_LABEL[u.role] ? u.role : ''} disabled={!u.email} aria-label={`${u.email} rolü`}
+                onChange={(e) => setRole(u, e.target.value)}>
+                {!ROLE_LABEL[u.role] && <option value="" disabled>Görev seçin</option>}
+                <option value="painter">Boyacı</option>
+                <option value="welder">Kaynakçı</option>
+                <option value="admin">Yönetici</option>
+              </select>
               <button className="btn ghost small danger-text"
                 onClick={() => window.confirm(`${u.email} silinsin mi?`) &&
                   api(`/api/users/${u.uid}`, { method: 'DELETE' }).then(load).catch((e) => show(e.message, 'error'))}>
                 Sil
               </button>
+              </span>
             )}
           </li>
         ))}

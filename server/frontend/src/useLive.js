@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { equalTo, limitToLast, onValue, orderByChild, orderByKey, query, ref } from 'firebase/database'
 import { db } from './firebase.js'
-import { ROOMS } from './api.js'
+import { roomsOf } from './api.js'
 
 const SILENCE_MS = 60_000          // merkezden bu kadar süre veri gelmezse çevrim dışı say
 export const PRESENCE_STALE_MS = 8 * 3600_000
@@ -23,31 +23,57 @@ export function useNow(ms = 5000) {
   return now
 }
 
-/** Firebase'den canlı veri: cihazlar, odadakiler, son RFID, son olaylar, son ölçümler, ayarlar. */
-export function useLive() {
+/** Firebase'den canlı veri: cihazlar, odadakiler, son RFID, son olaylar, son ölçümler, ayarlar.
+ *  Personel yalnızca kendi odasını (ve merkezin bağlantı durumunu) dinler; kurallar fazlasına izin vermez. */
+export function useLive(role) {
   const [live, setLive] = useState({
     loaded: false, connected: false, devices: {}, presence: [], access: [], events: [], spark: {}, config: {},
   })
 
   useEffect(() => {
     const set = (k) => (v) => setLive((s) => ({ ...s, [k]: v, loaded: true }))
+    const rooms = roomsOf(role)
+    const byTime = (s) => entries(s).sort((a, b) => (b.ts || 0) - (a.ts || 0))
+    // Tek oda: "devices/paint-01" gibi alt düğümler ayrı ayrı dinlenip aynı nesnede toplanır.
+    const child = (node, dev) =>
+      onValue(ref(db, `${node}/${dev}`), (s) =>
+        setLive((st) => ({ ...st, [node]: { ...st[node], [dev]: s.val() || undefined }, loaded: true }))
+      )
+    const room = rooms[0]
+    const scoped =
+      role === 'admin'
+        ? [
+            onValue(ref(db, 'devices'), (s) => set('devices')(s.val() || {})),
+            onValue(ref(db, 'config'), (s) => set('config')(s.val() || {})),
+            onValue(query(ref(db, 'presence'), orderByChild('status'), equalTo('open')), (s) => set('presence')(entries(s))),
+            onValue(query(ref(db, 'access_log'), orderByChild('ts'), limitToLast(20)), (s) => set('access')(byTime(s))),
+            onValue(query(ref(db, 'events'), orderByChild('ts'), limitToLast(100)), (s) => set('events')(byTime(s))),
+          ]
+        : [
+            child('devices', 'central-01'),
+            child('devices', room),
+            child('config', room),
+            onValue(query(ref(db, 'presence'), orderByChild('room'), equalTo(room), limitToLast(200)), (s) =>
+              set('presence')(entries(s).filter((p) => p.status === 'open'))
+            ),
+            onValue(query(ref(db, 'access_log'), orderByChild('room'), equalTo(room), limitToLast(20)), (s) =>
+              set('access')(byTime(s))
+            ),
+            onValue(query(ref(db, 'events'), orderByChild('dev'), equalTo(room), limitToLast(100)), (s) =>
+              set('events')(byTime(s))
+            ),
+          ]
     const subs = [
       onValue(ref(db, '.info/connected'), (s) => set('connected')(!!s.val())),
-      onValue(ref(db, 'devices'), (s) => set('devices')(s.val() || {})),
-      onValue(ref(db, 'config'), (s) => set('config')(s.val() || {})),
-      onValue(query(ref(db, 'presence'), orderByChild('status'), equalTo('open')), (s) => set('presence')(entries(s))),
-      onValue(query(ref(db, 'access_log'), orderByChild('ts'), limitToLast(20)), (s) =>
-        set('access')(entries(s).reverse())
-      ),
-      onValue(query(ref(db, 'events'), orderByChild('ts'), limitToLast(100)), (s) => set('events')(entries(s).reverse())),
-      ...ROOMS.map((dev) =>
+      ...scoped,
+      ...rooms.map((dev) =>
         onValue(query(ref(db, `readings/${dev}`), orderByKey(), limitToLast(300)), (s) =>
           setLive((st) => ({ ...st, spark: { ...st.spark, [dev]: entries(s) } }))
         )
       ),
     ]
     return () => subs.forEach((unsub) => unsub())
-  }, [])
+  }, [role])
 
   return live
 }

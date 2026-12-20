@@ -95,6 +95,7 @@ svg { flex: none; }
 .sub-title { margin: 20px 0 8px; font-size: 15px; font-weight: 600; }
 .grid { display: grid; gap: 20px; }
 .grid.rooms, .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid.rooms.one { grid-template-columns: 1fr; }
 @media (max-width: 900px) { .grid.rooms, .grid.two { grid-template-columns: 1fr; } }
 .empty { color: var(--muted); padding: 20px 0; }
 
@@ -117,8 +118,12 @@ svg { flex: none; }
 
 /* ---------- kat planı ---------- */
 .floor { display: grid; grid-template-columns: 1fr 200px 1fr; border: 2px solid var(--ink); border-radius: 14px; overflow: hidden; }
+.floor.one { grid-template-columns: 1fr 200px; }
 .zone { padding: 18px 20px 16px; border-right: 2px solid var(--ink); background: var(--bg); }
 .zone:last-child { border-right: 0; }
+/* Tek oda (boyacı / kaynakçı): oda solda, merkez sağda. */
+.floor.one .zone { border-right: 2px solid var(--ink); }
+.floor.one .hub { order: 3; border-right: 0; }
 .zone.lv-normal { background: var(--ok-tint); }
 .zone.lv-warn { background: var(--warn-tint); }
 .zone.lv-danger { background: var(--danger-tint); }
@@ -138,12 +143,18 @@ svg { flex: none; }
 .hub-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 8px; font-size: 14px; }
 .hub-status b { font-weight: 600; }
 @media (max-width: 760px) {
-  .floor { grid-template-columns: 1fr; }
-  .zone { border-right: 0; border-bottom: 2px solid var(--ink); }
-  .zone:last-child { border-bottom: 0; }
-  .zone.hub { flex-direction: row; justify-content: flex-start; padding-block: 12px; }
-  .zone.hub .zone-head { display: none; }
-  .hub-status { justify-content: flex-start; }
+  /* İki oda yan yana, merkez altta tek satır. */
+  .floor { grid-template-columns: 1fr 1fr; }
+  .floor.one { grid-template-columns: 1fr; }
+  .floor.one .zone { border-right: 0; }
+  .zone { padding: 14px; }
+  .zone:last-child { border-right: 0; }
+  .zone-head { flex-wrap: wrap; gap: 2px 8px; }
+  .zone-value { font-size: 38px; }
+  .zone-meta { flex-wrap: wrap; gap: 4px 12px; }
+  .zone.hub { order: 3; grid-column: 1 / -1; flex-direction: row; gap: 10px; padding-block: 10px; border-right: 0; border-top: 2px solid var(--ink); }
+  .zone.hub .zone-name { white-space: nowrap; }
+  .hub-icon { display: none; }
 }
 
 /* ---------- oda kartı ---------- */
@@ -209,6 +220,9 @@ svg { flex: none; }
 .count { font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .people, .list { list-style: none; margin: 0; padding: 0; }
 .people li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.since { display: block; }
+.user-actions { display: flex; align-items: center; gap: 8px; }
+.user-actions select { width: auto; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700; background: var(--brand); color: var(--brand-ink); }
 .list li { display: flex; justify-content: space-between; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line); }
 .list.compact li { display: block; padding: 4px 0; }
@@ -235,7 +249,7 @@ tr.dim td { opacity: 0.5; }
 .seg button:hover:not(:disabled) { color: var(--ink); background: var(--soft); }
 .seg button.on { background: var(--ink); color: var(--bg); }
 .seg button:disabled { opacity: 0.4; cursor: not-allowed; }
-.btn { border: 1px solid var(--line); background: var(--bg); padding: 8px 16px; border-radius: 10px; cursor: pointer; font-weight: 500; }
+.btn { border: 1px solid var(--line); background: var(--bg); padding: 8px 16px; border-radius: 10px; cursor: pointer; font-weight: 500; white-space: nowrap; flex: none; }
 .btn:hover:not(:disabled) { background: var(--soft); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); font-weight: 600; }
@@ -243,7 +257,7 @@ tr.dim td { opacity: 0.5; }
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.small { padding: 5px 12px; font-size: 15px; }
 input:not([type='checkbox']):not([type='range']), select { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 16px; }
-input[type='checkbox'], input[type='range'] { accent-color: var(--ink); }
+input[type='checkbox'] { accent-color: var(--ink); flex: none; }
 input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 label { display: flex; flex-direction: column; gap: 5px; font-size: 14px; color: var(--muted); }
 label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--ink); font-size: 15px; white-space: nowrap; }
@@ -251,7 +265,7 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
 .form-row label { flex: 1 1 140px; }
 .checks { display: flex; gap: 16px; padding-bottom: 10px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 10px 0; }
-.inline { display: flex; align-items: center; gap: 8px; }
+.inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .control-box { background: var(--soft); border-radius: 12px; padding: 16px; min-width: 0; }
 .control-box .label { font-weight: 600; }
 .meter { display: inline-block; vertical-align: middle; width: 80px; height: 6px; margin-left: 8px; background: var(--soft-2); border-radius: 3px; overflow: hidden; }
@@ -266,7 +280,7 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
 .warn-box { background: var(--warn-tint); color: var(--warn); }
 
 /* ---------- giriş ---------- */
-.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--soft); }
+.login-wrap { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 16px; background: var(--soft); }
 .login { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; padding: 28px; }
 .login .brand { margin-bottom: 6px; }
 .login p { margin: 0 0 6px; color: var(--muted); font-size: 15px; }
@@ -280,11 +294,66 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
 .login-seg { display: flex; }
 .login-seg button { flex: 1; }
 
+/* ---------- tablet ve telefon: üst bar iki satır ---------- */
+@media (max-width: 1080px) {
+  .topbar { gap: 10px 16px; padding-block: 10px 0; }
+  .status { display: contents; }
+  .topbar .brand { margin-right: auto; }
+  .topbar .icon-btn, .topbar .logout { order: 1; }
+  .topbar::after { content: ''; order: 2; flex-basis: 100%; height: 0; margin-top: -10px; }
+  .tabs { order: 3; margin-right: auto; }
+  .tab { padding: 8px 0 10px; }
+  .topbar .badge, .topbar .user { order: 4; font-size: 14px; }
+}
+
+/* ---------- telefon ---------- */
 @media (max-width: 640px) {
-  .topbar { gap: 12px; }
-  .status { margin-left: 0; width: 100%; gap: 12px; }
-  .seg { flex-wrap: wrap; }
-  .hide-sm { display: none; }
-  table { font-size: 14px; }
-  th, td { padding: 8px 8px 8px 0; }
+  .content { padding-block: 16px 32px; gap: 14px; }
+  .dash, .history, .admin, .grid { gap: 14px; }
+  .card { padding: 16px; }
+  .control-box { padding: 14px; }
+
+  .topbar { row-gap: 0; }
+  .brand-sub { display: none; }
+  .topbar .badge { order: 2; }
+  .topbar .user { order: 2; flex: 1 1 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar::before { content: ''; order: 3; flex-basis: 100%; height: 4px; }
+  .tabs { order: 4; flex: 1; gap: 0; }
+  .tab { flex: 1; text-align: center; }
+
+  .seg { display: flex; flex-wrap: wrap; }
+  .toolbar .seg, .seg.wrap, .control-box .seg { width: 100%; }
+  .seg button { flex: 1 1 auto; padding-inline: 8px; }
+  .control-box .seg button { flex: 1 1 0; }
+  .control-box .row { gap: 6px; }
+  .form-row .btn, .control-box > .row > .btn { width: 100%; }
+  .list li { overflow-wrap: anywhere; }
+  .list li .grow { flex: 1 1 100%; }
+  .user-actions { width: 100%; }
+  .user-actions select { flex: 1; }
+
+  /* Tablolar: her kayıt, etiketli iki sütunlu bir blok. */
+  thead { display: none; }
+  table, tbody { display: block; font-size: 14px; }
+  .tag { margin-left: 0; }
+  tbody tr { display: grid; grid-template-columns: 5fr 7fr 6fr; gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  tbody tr:last-child { border-bottom: 0; }
+  td { padding: 0; border: 0; overflow-wrap: anywhere; hyphens: auto; }
+  td::before { content: attr(data-label); display: block; font-size: 13px; color: var(--muted); font-weight: 400; }
+  td[data-label='']::before { content: none; }
+  td[data-label=''] { align-self: end; }
+}
+@media (max-width: 350px) {
+  tbody tr { grid-template-columns: 1fr 1fr; }
+  .login { padding: 20px; }
+  .login-seg button { padding-inline: 4px; font-size: 15px; }
+}
+
+/* ---------- dokunmatik: parmakla rahat basılsın ---------- */
+@media (pointer: coarse) {
+  .btn, .seg button, .tab { min-height: 44px; }
+  .icon-btn, .pw-eye { min-width: 44px; min-height: 44px; display: inline-grid; place-items: center; }
+  .pw-eye { right: 0; }
+  input[type='checkbox'] { width: 22px; height: 22px; }
+  label.check { min-height: 44px; }
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { signInWithEmailAndPassword } from 'firebase/auth'
 import { auth } from '../firebase.js'
 import { Brand, Eye, EyeOff } from '../icons.jsx'
@@ -19,13 +19,20 @@ export function readMode() {
   }
 }
 
-export default function Login({ initialError = '' }) {
+export default function Login({ rejection }) {
   const [mode, setMode] = useState(readMode)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPw, setShowPw] = useState(false)
-  const [error, setError] = useState(initialError)
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  // Parola doğru ama hesap bu girişe uygun değil (App.jsx oturumu kapatır): uyarıyı göster, formu yeniden aç.
+  useEffect(() => {
+    if (!rejection) return
+    setError(rejection.text)
+    setBusy(false)
+  }, [rejection])
 
   const submit = async (e) => {
     e.preventDefault()
@@ -59,7 +66,7 @@ export default function Login({ initialError = '' }) {
         <p className="muted">
           {mode === 'admin'
             ? 'Eşik, kart ve kullanıcı ayarları için yönetici hesabınızla girin.'
-            : 'Odaları ve geçmişi görmek için size verilen hesapla girin.'}
+            : 'Boyacı ve kaynakçılar, kendi odalarını görmek için size verilen hesapla girin.'}
         </p>
         <label>
           E-posta

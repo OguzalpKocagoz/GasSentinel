@@ -22,6 +22,11 @@ export async function api(path, { method = 'GET', body } = {}) {
 export const ROOMS = ['paint-01', 'weld-01']
 export const ROOM_LABEL = { 'paint-01': 'Boya odası', 'weld-01': 'Kaynak odası', 'central-01': 'Merkez' }
 
+export const ROLE_LABEL = { admin: 'yönetici', painter: 'boyacı', welder: 'kaynakçı' }
+
+/** Hesabın görebildiği odalar. Asıl kısıt database.rules.json'da; burası ekranı ona göre kurar. */
+export const roomsOf = (role) => ({ admin: ROOMS, painter: ['paint-01'], welder: ['weld-01'] })[role] || []
+
 export const LEVEL = {
   warmup: { label: 'Isınıyor', cls: 'lv-warmup' },
   normal: { label: 'Normal', cls: 'lv-normal' },
@@ -97,6 +102,11 @@ export function fmtDuration(ms) {
   const m = Math.round(ms / 60000)
   if (m < 60) return `${m} dk`
   return `${Math.floor(m / 60)} sa ${m % 60} dk`
+}
+
+/** İçeride geçen süre: bir dakikanın altı "1 dakikadan az". */
+export function fmtInside(ms) {
+  return ms < 60000 ? '1 dakikadan az' : fmtDuration(Math.floor(ms / 60000) * 60000)
 }
 
 export function personName(p) {

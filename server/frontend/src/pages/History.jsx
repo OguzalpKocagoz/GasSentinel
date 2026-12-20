@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Line } from 'react-chartjs-2'
 import { get, ref } from 'firebase/database'
-import { ACK, ACK_REASON, CAUSE, commandStatus, fmtDuration, fmtTime, LEVEL, personName, ROOM_LABEL, ROOMS } from '../api.js'
+import { ACK, ACK_REASON, CAUSE, commandStatus, fmtInside, fmtTime, LEVEL, personName, ROOM_LABEL } from '../api.js'
+import TableWrap from '../TableWrap.jsx'
 import { COLORS, thresholdLine, timeScale } from '../charts.js'
 import * as data from '../data.js'
 import { db } from '../firebase.js'
@@ -16,21 +17,21 @@ const RANGES = [
 ]
 
 const LOG_TABS = [
+  { id: 'presence', label: 'Giriş-çıkış' },
   { id: 'alarms', label: 'Alarmlar ve arızalar' },
   { id: 'actuators', label: 'Fan / pencere' },
-  { id: 'access', label: 'RFID' },
-  { id: 'presence', label: 'Bulunma kayıtları' },
-  { id: 'links', label: 'Bağlantı' },
-  { id: 'commands', label: 'Komutlar' },
+  { id: 'access', label: 'Kart okutma' },
+  { id: 'links', label: 'Bağlantı', admin: true },
+  { id: 'commands', label: 'Komutlar', admin: true },
 ]
 
-export default function History() {
-  const [dev, setDev] = useState('paint-01')
+export default function History({ rooms, isAdmin }) {
+  const [dev, setDev] = useState(rooms[0])
   const [range, setRange] = useState('1h')
   const [series, setSeries] = useState(null)
   const [thr, setThr] = useState(null)
   const [error, setError] = useState('')
-  const [logTab, setLogTab] = useState('alarms')
+  const [logTab, setLogTab] = useState('presence')
   const [tick, setTick] = useState(0)
 
   const ms = RANGES.find((r) => r.id === range).ms
@@ -94,17 +95,23 @@ export default function History() {
     }
   )
 
+  const narrow = window.innerWidth <= 640 // telefonda eksen başlıkları grafiği daraltmasın
+
   return (
     <div className="history">
       <section className="card">
         <div className="toolbar">
-          <div className="seg">
-            {ROOMS.map((d) => (
-              <button key={d} className={dev === d ? 'on' : ''} onClick={() => setDev(d)}>
-                {ROOM_LABEL[d]}
-              </button>
-            ))}
-          </div>
+          {rooms.length > 1 ? (
+            <div className="seg">
+              {rooms.map((d) => (
+                <button key={d} className={dev === d ? 'on' : ''} onClick={() => setDev(d)}>
+                  {ROOM_LABEL[d]}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <h2>{ROOM_LABEL[dev]}</h2>
+          )}
           <div className="seg">
             {RANGES.map((r) => (
               <button key={r.id} className={range === r.id ? 'on' : ''} onClick={() => setRange(r.id)}>
@@ -130,8 +137,8 @@ export default function History() {
                 plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } },
                 scales: {
                   x: { ...timeScale, min: span.from, max: span.to },
-                  y: { position: 'left', beginAtZero: true, title: { display: true, text: 'Gaz (ADC)' } },
-                  y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: '°C / %' } },
+                  y: { position: 'left', beginAtZero: true, title: { display: !narrow, text: 'Gaz (ADC)' } },
+                  y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: !narrow, text: '°C / %' } },
                 },
               }}
             />
@@ -146,19 +153,19 @@ export default function History() {
 
       <section className="card">
         <div className="seg wrap">
-          {LOG_TABS.map((t) => (
+          {LOG_TABS.filter((t) => isAdmin || !t.admin).map((t) => (
             <button key={t.id} className={logTab === t.id ? 'on' : ''} onClick={() => setLogTab(t.id)}>
-              {t.label}
+              {t.id === 'actuators' && rooms.length === 1 ? (rooms[0] === 'paint-01' ? 'Fan' : 'Pencere') : t.label}
             </button>
           ))}
         </div>
-        <LogView tab={logTab} span={span} />
+        <LogView tab={logTab} span={span} room={isAdmin ? null : rooms[0]} />
       </section>
     </div>
   )
 }
 
-function LogView({ tab, span }) {
+function LogView({ tab, span, room }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
 
@@ -167,17 +174,17 @@ function LogView({ tab, span }) {
     setError('')
     const { from, to } = span
     const req = {
-      alarms: () => data.events(from, to, ['alarm', 'sensor_fault']),
-      actuators: () => data.actuators(from, to),
-      access: () => data.access(from, to),
-      presence: () => data.presence(300),
+      alarms: () => data.events(from, to, ['alarm', 'sensor_fault'], room),
+      actuators: () => data.actuators(from, to, room),
+      access: () => data.access(from, to, room),
+      presence: () => data.presence(300, room),
       links: () => data.events(from, to, ['status', 'link', 'boot']),
       commands: () => data.commands(200),
     }[tab]
     req()
       .then(setRows)
       .catch((e) => setError(`Veri alınamadı: ${e.message}`))
-  }, [tab, span.from, span.to])
+  }, [tab, span.from, span.to, room])
 
   useEffect(load, [load])
 
@@ -187,7 +194,7 @@ function LogView({ tab, span }) {
   if (!rows.length) return <div className="muted pad">Kayıt yok</div>
 
   return (
-    <div className="table-wrap">
+    <TableWrap>
       <table>
         {tab === 'alarms' && (
           <>
@@ -260,31 +267,34 @@ function LogView({ tab, span }) {
                 <th>Oda</th>
                 <th>Giriş</th>
                 <th>Çıkış</th>
-                <th>Süre</th>
+                <th>İçeride kaldığı süre</th>
                 <th>Durum</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((p) => (
+              {rows.map((p) => {
+                const inNow = p.status === 'open' && p.in_ts && Date.now() - p.in_ts < PRESENCE_STALE_MS
+                return (
                 <tr key={p.id}>
                   <td>{personName(p)}</td>
                   <td>{ROOM_LABEL[p.room]}</td>
                   <td>{p.in_ts ? fmtTime(p.in_ts, true) : <span className="muted">kayıt yok</span>}</td>
                   <td>{p.out_ts ? fmtTime(p.out_ts, true) : '–'}</td>
-                  <td>{p.in_ts && p.out_ts ? fmtDuration(p.out_ts - p.in_ts) : '–'}</td>
+                  <td>{inNow ? fmtInside(Date.now() - p.in_ts) : p.in_ts && p.out_ts ? fmtInside(p.out_ts - p.in_ts) : '–'}</td>
                   <td>
-                    {p.status === 'open' && Date.now() - (p.in_ts || 0) < PRESENCE_STALE_MS ? (
+                    {inNow ? (
                       <span className="ok-text">İçeride</span>
                     ) : p.status === 'closed' ? (
                       'Çıktı'
                     ) : (
                       <span className="warn-text" title="Çıkış kaydı yapılmadı">
-                        Kapanmadı
+                        Çıkış kaydı yok
                       </span>
                     )}
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </tbody>
           </>
         )}
@@ -345,7 +355,7 @@ function LogView({ tab, span }) {
           </>
         )}
       </table>
-    </div>
+    </TableWrap>
   )
 }
 

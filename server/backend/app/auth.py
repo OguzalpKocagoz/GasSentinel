@@ -1,7 +1,8 @@
-"""Firebase Authentication ID token'ı ile istek doğrulama. Roller: roles/{uid} = admin | viewer."""
+"""Firebase Authentication ID token'ı ile istek doğrulama. Roller: roles/{uid} = admin | painter | welder.
+Boyacı yalnızca boya odasını, kaynakçı yalnızca kaynak odasını okuyabilir (database.rules.json)."""
 from fastapi import HTTPException, Request
 
-ROLES = ("admin", "viewer")
+ROLES = ("admin", "painter", "welder")
 
 
 def current_user(request: Request) -> dict:
@@ -15,6 +16,8 @@ def current_user(request: Request) -> dict:
     if role not in ROLES and who.email and who.email in sv.settings.admin_emails:
         role = "admin"                       # ADMIN_EMAILS'teki hesap ilk girişte yönetici olur
         sv.store.set(f"roles/{who.uid}", role)
+    if role == "viewer":                     # boyacı/kaynakçı ayrımından önce açılmış hesap
+        raise HTTPException(403, "Hesabınıza görev atanmamış. Yöneticiniz Boyacı ya da Kaynakçı seçmeli.")
     if role not in ROLES:
         raise HTTPException(403, "Bu hesaba panel yetkisi verilmemiş. Yöneticinize başvurun.")
     return {"uid": who.uid, "email": who.email, "role": role}

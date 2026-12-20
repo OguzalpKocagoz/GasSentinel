@@ -28,18 +28,44 @@ def test_auth(client):
 
 def test_users(client):
     r = client.post("/api/users", headers=ADMIN, json={"email": "Izleyici@Test.com", "password": "parola123",
-                                                       "role": "viewer"})
+                                                       "role": "painter"})
     assert r.status_code == 200
     uid = r.json()["uid"]
     viewer = {"Authorization": f"Bearer tok-{uid}"}
-    assert client.get("/api/me", headers=viewer).json()["role"] == "viewer"
+    assert client.get("/api/me", headers=viewer).json()["role"] == "painter"
     assert client.post("/api/cards", headers=viewer, json={"uid": "04A1B2C3", "name": "X"}).status_code == 403
-    assert client.post("/api/users", headers=ADMIN, json={"email": "yeni@test.com", "role": "viewer"}).status_code == 400
+    assert client.post("/api/users", headers=ADMIN, json={"email": "yeni@test.com", "role": "painter"}).status_code == 400
     emails = [u["email"] for u in client.get("/api/users", headers=ADMIN).json()]
     assert "izleyici@test.com" in emails
     assert client.delete("/api/users/admin1", headers=ADMIN).status_code == 400
     assert client.delete(f"/api/users/{uid}", headers=ADMIN).status_code == 200
     assert client.get("/api/me", headers=viewer).status_code == 401
+
+
+def test_roles(client):
+    assert client.post("/api/users", headers=ADMIN, json={"email": "a@test.com", "password": "parola123",
+                                                          "role": "viewer"}).status_code == 400
+    client.identity.add("eski", "eski@test.com")                   # ayrımdan önceki "viewer" hesabı
+    client.store.set("roles/eski", "viewer")
+    old = {"Authorization": "Bearer tok-eski"}
+    assert client.get("/api/me", headers=old).status_code == 403
+    assert client.post("/api/users", headers=ADMIN, json={"email": "eski@test.com", "role": "welder"}).status_code == 200
+    assert client.get("/api/me", headers=old).json()["role"] == "welder"
+    client.get("/api/me", headers=ADMIN)
+    assert client.post("/api/users", headers=ADMIN, json={"email": "admin@test.com", "role": "painter"}).status_code == 400
+
+
+def test_card_name_fills_past_records(client):
+    for ms, action in ((1, "enter"), (2, "exit")):
+        msg = {"v": 1, "dev": "central-01", "uid": "C0DB2332", "door": 1, "room": "paint-01", "action": action, "ms": ms}
+        r = client.post("/api/ingest", json={"topic": "fab/v1/central-01/door", "payload": json.dumps(msg)},
+                        headers={"X-Ingest-Secret": "ing-secret"})
+        assert r.json() == {"results": ["ok"]}
+    assert client.post("/api/cards", headers=ADMIN, json={"uid": "C0DB2332", "name": "Ali"}).status_code == 200
+    assert [v["card_name"] for v in client.store.get("access_log").values()] == ["Ali", "Ali"]
+    client.put("/api/cards/C0DB2332", headers=ADMIN, json={"name": "Ali Y."})
+    p = list(client.store.get("presence").values())
+    assert len(p) == 1 and p[0]["card_name"] == "Ali Y." and p[0]["in_ts"] and p[0]["out_ts"]
 
 
 def test_cards_publish_config(client):

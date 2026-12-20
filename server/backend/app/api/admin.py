@@ -57,6 +57,17 @@ def _apply_cards(request: Request, cards: dict, user: dict, changed: dict) -> di
     return {"ok": True, "ver": payload["ver"], "published": published}
 
 
+def _name_past_records(store, uid: str, name: str):
+    """Kart adlandırılmadan önceki kayıtlarda da isim görünsün (bulunma ve son 1000 kart okutma)."""
+    updates = {f"presence/{k}/card_name": name
+               for k, v in store.query("presence", order_by="uid", equal=uid) if v.get("card_name") != name}
+    updates.update({f"access_log/{k}/card_name": name
+                    for k, v in store.query("access_log", order_by="ts", limit_last=1000)
+                    if v.get("uid") == uid and v.get("card_name") != name})
+    if updates:
+        store.update(updates)
+
+
 @router.post("/cards")
 def add_card(body: CardIn, request: Request, user=Depends(admin_user)):
     _check_rooms(body.rooms)
@@ -68,7 +79,9 @@ def add_card(body: CardIn, request: Request, user=Depends(admin_user)):
     card = {"name": body.name.strip(), "active": body.active, "created_ms": now_ms(),
             "rooms": {r: True for r in body.rooms}}
     cards[uid] = card
-    return _apply_cards(request, cards, user, {f"cards/{uid}": card})
+    result = _apply_cards(request, cards, user, {f"cards/{uid}": card})
+    _name_past_records(sv.store, uid, card["name"])
+    return result
 
 
 @router.put("/cards/{uid}")
@@ -86,7 +99,10 @@ def update_card(uid: str, body: CardUpdate, request: Request, user=Depends(admin
     if body.rooms is not None:
         _check_rooms(body.rooms)
         card["rooms"] = {r: True for r in body.rooms}
-    return _apply_cards(request, cards, user, {f"cards/{uid}": card})
+    result = _apply_cards(request, cards, user, {f"cards/{uid}": card})
+    if body.name is not None:
+        _name_past_records(sv.store, uid, card["name"])
+    return result
 
 
 @router.delete("/cards/{uid}")

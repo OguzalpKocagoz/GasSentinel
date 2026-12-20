@@ -137,7 +137,7 @@ Testler Firebase yerine bellekte çalışan bir taklit kullanır. `test_e2e.py` 
 | `cards/{uid}` | Kartlar ve oda yetkileri |
 | `config/{dev}` | Son gönderilen ayar ve cihazın uygulayıp uygulamadığı |
 | `commands/{id}` | Komutlar ve cevapları |
-| `roles/{firebase-uid}` | `admin` / `viewer` |
+| `roles/{firebase-uid}` | `admin` / `painter` (yalnızca boya odası) / `welder` (yalnızca kaynak odası) |
 
 Tarayıcı sadece okuyabilir, o da rolü olan kullanıcılar için. Yazma işlerini yalnızca backend yapar.
 

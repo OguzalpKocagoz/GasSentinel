@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
-import { api } from './api.js'
+import { api, ROLE_LABEL, roomsOf } from './api.js'
 import { auth, firebaseConfigured } from './firebase.js'
 import { Brand, Moon, Sun } from './icons.jsx'
 import { centralOnline, useLive, useNow } from './useLive.js'
@@ -25,24 +25,28 @@ function readTab() {
 
 export default function App() {
   const [user, setUser] = useState(undefined) // undefined: bekleniyor, null: giriş yok
-  const [error, setError] = useState('')
+  const [rejection, setRejection] = useState(null) // { text }: her ret yeni nesne, aynı uyarı tekrar gösterilebilsin
 
   useEffect(() => {
     if (!firebaseConfigured) return
     return onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) return setUser(null)
-      setError('')
       try {
         const me = await api('/api/me')
-        if (readMode() === 'admin' && me.role !== 'admin') {
-          setError('Bu hesap yönetici değil. Personel girişini kullanın.')
+        const wantsAdmin = readMode() === 'admin'
+        if (wantsAdmin !== (me.role === 'admin')) {
+          setRejection({
+            text: wantsAdmin
+              ? 'Bu hesap yönetici değil. Personel girişini kullanın.'
+              : 'Bu bir yönetici hesabı. Yönetici girişini kullanın.',
+          })
           setUser(null)
           await signOut(auth)
           return
         }
-        setUser(readMode() === 'staff' ? { ...me, role: 'viewer' } : me)
+        setUser(me)
       } catch (e) {
-        setError(e.message)
+        setRejection({ text: e.message })
         setUser(null)
         if (e.status === 401 || e.status === 403) await signOut(auth)
       }
@@ -64,7 +68,7 @@ export default function App() {
   if (!user)
     return (
       <>
-        <Login initialError={error} />
+        <Login rejection={rejection} />
         <div className="login-theme">
           <ThemeToggle />
         </div>
@@ -109,7 +113,8 @@ function Badge({ ok, unknown, label, title }) {
 }
 
 function Shell({ user, onLogout }) {
-  const live = useLive()
+  const live = useLive(user.role)
+  const rooms = roomsOf(user.role)
   const now = useNow()
   const [tab, setTab] = useState(readTab)
   const isAdmin = user.role === 'admin'
@@ -146,10 +151,10 @@ function Shell({ user, onLogout }) {
           />
           <span className="user">
             {user.email}
-            {isAdmin ? ' (yönetici)' : ' (personel)'}
+            {` (${ROLE_LABEL[user.role]})`}
           </span>
           <ThemeToggle />
-          <button className="btn ghost small" onClick={onLogout}>
+          <button className="btn ghost small logout" onClick={onLogout}>
             Çıkış
           </button>
         </div>
@@ -158,9 +163,9 @@ function Shell({ user, onLogout }) {
         {!live.loaded ? (
           <div className="center muted">Veriler alınıyor…</div>
         ) : active === 'dash' ? (
-          <Dashboard live={live} now={now} />
+          <Dashboard live={live} now={now} rooms={rooms} />
         ) : active === 'history' ? (
-          <History />
+          <History rooms={rooms} isAdmin={isAdmin} />
         ) : (
           <Admin live={live} user={user} now={now} />
         )}

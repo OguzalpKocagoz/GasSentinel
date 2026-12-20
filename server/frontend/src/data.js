@@ -1,5 +1,5 @@
 // Geçmiş sorguları: doğrudan Firebase Realtime Database'den.
-import { endAt, get, limitToLast, orderByChild, orderByKey, query, ref, startAt } from 'firebase/database'
+import { endAt, equalTo, get, limitToLast, orderByChild, orderByKey, query, ref, startAt } from 'firebase/database'
 import { db } from './firebase.js'
 
 const RAW_MAX_RANGE_MS = 6 * 3600_000
@@ -31,21 +31,33 @@ export async function readings(dev, from, to) {
   }
 }
 
-async function byTs(path, from, to) {
+/** room verilirse (personel) yalnızca o odanın son 1000 kaydı istenir; kurallar başka sorguya izin vermez. */
+const ofRoom = async (path, field, room) =>
+  list(await get(query(ref(db, path), orderByChild(field), equalTo(room), limitToLast(1000))))
+
+async function byTs(path, from, to, field, room) {
+  if (room)
+    return (await ofRoom(path, field, room)).filter((r) => r.ts >= from && r.ts <= to).sort((a, b) => b.ts - a.ts)
   const snap = await get(query(ref(db, path), orderByChild('ts'), startAt(from), endAt(to)))
   return list(snap).reverse()
 }
 
-export const events = async (from, to, types) =>
-  (await byTs('events', from, to))
+export const events = async (from, to, types, room) =>
+  (await byTs('events', from, to, 'dev', room))
     .filter((e) => !types || types.includes(e.type))
     .map((e) => ({ ...e, data: e.data || {} }))   // Firebase boş nesneleri saklamaz
-export const actuators = (from, to) => byTs('actuator_log', from, to)
-export const access = (from, to) => byTs('access_log', from, to)
+export const actuators = (from, to, room) => byTs('actuator_log', from, to, 'dev', room)
+export const access = (from, to, room) => byTs('access_log', from, to, 'room', room)
 
-export async function presence(limit = 300) {
-  const snap = await get(query(ref(db, 'presence'), orderByChild('in_ts'), limitToLast(limit)))
-  return list(snap).sort((a, b) => (b.out_ts || b.in_ts || b.closed_ms || 0) - (a.out_ts || a.in_ts || a.closed_ms || 0))
+/** Giriş-çıkış oturumları: içeridekiler en üstte, sonra yeniden eskiye. */
+export async function presence(limit, room) {
+  const rows = room
+    ? await ofRoom('presence', 'room', room)
+    : list(await get(query(ref(db, 'presence'), orderByChild('in_ts'), limitToLast(limit))))
+  const last = (p) => p.in_ts || p.out_ts || p.closed_ms || 0
+  return rows
+    .sort((a, b) => (b.status === 'open') - (a.status === 'open') || last(b) - last(a))
+    .slice(0, limit)
 }
 
 export async function commands(limit = 200) {

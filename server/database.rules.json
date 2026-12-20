@@ -2,45 +2,67 @@
   "rules": {
     ".read": false,
     ".write": false,
-
     "devices": {
-      ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+      ".read": "auth != null && root.child('roles/' + auth.uid).val() == 'admin'",
+      "$dev": {
+        ".read": "auth != null && ((root.child('roles/' + auth.uid).val() == 'painter' && ($dev == 'paint-01' || $dev == 'central-01')) || (root.child('roles/' + auth.uid).val() == 'welder' && ($dev == 'weld-01' || $dev == 'central-01')))"
+      }
     },
     "readings": {
       "$dev": {
-        ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+        ".read": "auth != null && (root.child('roles/' + auth.uid).val() == 'admin' || (root.child('roles/' + auth.uid).val() == 'painter' && $dev == 'paint-01') || (root.child('roles/' + auth.uid).val() == 'welder' && $dev == 'weld-01'))"
       }
     },
     "readings_1min": {
       "$dev": {
-        ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+        ".read": "auth != null && (root.child('roles/' + auth.uid).val() == 'admin' || (root.child('roles/' + auth.uid).val() == 'painter' && $dev == 'paint-01') || (root.child('roles/' + auth.uid).val() == 'welder' && $dev == 'weld-01'))"
       }
     },
     "events": {
-      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
-      ".indexOn": ["ts"]
+      ".read": "auth != null && (root.child('roles/' + auth.uid).val() == 'admin' || (query.orderByChild == 'dev' && ((root.child('roles/' + auth.uid).val() == 'painter' && query.equalTo == 'paint-01') || (root.child('roles/' + auth.uid).val() == 'welder' && query.equalTo == 'weld-01'))))",
+      ".indexOn": [
+        "ts",
+        "dev"
+      ]
     },
     "actuator_log": {
-      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
-      ".indexOn": ["ts"]
+      ".read": "auth != null && (root.child('roles/' + auth.uid).val() == 'admin' || (query.orderByChild == 'dev' && ((root.child('roles/' + auth.uid).val() == 'painter' && query.equalTo == 'paint-01') || (root.child('roles/' + auth.uid).val() == 'welder' && query.equalTo == 'weld-01'))))",
+      ".indexOn": [
+        "ts",
+        "dev"
+      ]
     },
     "access_log": {
-      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
-      ".indexOn": ["ts"]
+      ".read": "auth != null && (root.child('roles/' + auth.uid).val() == 'admin' || (query.orderByChild == 'room' && ((root.child('roles/' + auth.uid).val() == 'painter' && query.equalTo == 'paint-01') || (root.child('roles/' + auth.uid).val() == 'welder' && query.equalTo == 'weld-01'))))",
+      ".indexOn": [
+        "ts",
+        "room"
+      ]
     },
     "presence": {
-      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
-      ".indexOn": ["status", "uid", "in_ts"]
+      ".read": "auth != null && (root.child('roles/' + auth.uid).val() == 'admin' || (query.orderByChild == 'room' && ((root.child('roles/' + auth.uid).val() == 'painter' && query.equalTo == 'paint-01') || (root.child('roles/' + auth.uid).val() == 'welder' && query.equalTo == 'weld-01'))))",
+      ".indexOn": [
+        "status",
+        "uid",
+        "in_ts",
+        "room"
+      ]
     },
     "commands": {
-      ".read": "auth != null && root.child('roles/' + auth.uid).exists()",
-      ".indexOn": ["created_ms", "status"]
+      ".read": "auth != null && root.child('roles/' + auth.uid).val() == 'admin'",
+      ".indexOn": [
+        "created_ms",
+        "status"
+      ]
     },
     "config": {
-      ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+      ".read": "auth != null && root.child('roles/' + auth.uid).val() == 'admin'",
+      "$dev": {
+        ".read": "auth != null && (root.child('roles/' + auth.uid).val() == 'admin' || (root.child('roles/' + auth.uid).val() == 'painter' && $dev == 'paint-01') || (root.child('roles/' + auth.uid).val() == 'welder' && $dev == 'weld-01'))"
+      }
     },
     "cards": {
-      ".read": "auth != null && root.child('roles/' + auth.uid).exists()"
+      ".read": "auth != null && root.child('roles/' + auth.uid).val() == 'admin'"
     },
     "roles": {
       "$uid": {
