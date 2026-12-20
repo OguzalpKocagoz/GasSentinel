@@ -69,9 +69,10 @@ svg { flex: none; }
 /* ---------- üst bar ---------- */
 .topbar { display: flex; align-items: center; gap: 28px; flex-wrap: wrap; padding: 14px max(4vw, 16px); border-bottom: 1px solid var(--line); background: var(--bg); }
 .brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
-.brand-mark { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--brand); color: var(--brand-ink); }
-.brand-name { font-weight: 700; font-size: 19px; letter-spacing: -0.01em; }
-.brand-sub { color: var(--muted); font-size: 13px; margin-top: -3px; }
+.brand-icon { height: 42px; width: auto; }
+.brand-word { height: 21px; width: auto; }
+.brand-full { width: 100%; max-width: 290px; height: auto; margin: 0 auto 6px; }
+:root:not([data-theme='dark']) .on-dark, :root[data-theme='dark'] .on-light { display: none; }
 .tabs { display: flex; gap: 22px; }
 .tab { border: 0; background: none; padding: 6px 0; cursor: pointer; color: var(--muted); font-weight: 500; font-size: 16px; border-bottom: 2px solid transparent; }
 .tab:hover { color: var(--ink); }
@@ -282,7 +283,6 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
 /* ---------- giriş ---------- */
 .login-wrap { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 16px; background: var(--soft); }
 .login { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 14px; padding: 28px; }
-.login .brand { margin-bottom: 6px; }
 .login p { margin: 0 0 6px; color: var(--muted); font-size: 15px; }
 .pw-field { position: relative; display: block; }
 .pw-field input { padding-right: 40px !important; }
@@ -314,7 +314,6 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
   .control-box { padding: 14px; }
 
   .topbar { row-gap: 0; }
-  .brand-sub { display: none; }
   .topbar .badge { order: 2; }
   .topbar .user { order: 2; flex: 1 1 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topbar::before { content: ''; order: 3; flex-basis: 100%; height: 4px; }
@@ -346,6 +345,10 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
 @media (max-width: 350px) {
   tbody tr { grid-template-columns: 1fr 1fr; }
   .login { padding: 20px; }
+  .topbar { column-gap: 8px; }
+  .brand { gap: 7px; }
+  .brand-icon { height: 34px; }
+  .brand-word { height: 17px; }
   .login-seg button { padding-inline: 4px; font-size: 15px; }
 }
 

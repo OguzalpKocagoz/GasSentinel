@@ -1,3 +1,10 @@
+import iconLight from './assets/logo-icon-light.webp'
+import iconDark from './assets/logo-icon-dark.webp'
+import wordLight from './assets/logo-word-light.webp'
+import wordDark from './assets/logo-word-dark.webp'
+import fullLight from './assets/logo-full-light.webp'
+import fullDark from './assets/logo-full-dark.webp'
+
 // Panelde kullanılan küçük satır içi simgeler (ek paket gerektirmez).
 const base = {
   width: 18,
@@ -11,21 +18,24 @@ const base = {
   'aria-hidden': true,
 }
 
-/** Marka: logo + ad. */
+/** Logonun açık ve karanlık tema sürümleri; hangisinin görüneceğini styles.css seçer. */
+const Themed = ({ light, dark, className, alt = '' }) => (
+  <>
+    <img className={`${className} on-light`} src={light} alt={alt} />
+    <img className={`${className} on-dark`} src={dark} alt={alt} />
+  </>
+)
+
+/** Üst bar: simge + yazı. */
 export const Brand = () => (
   <div className="brand">
-    <span className="brand-mark">
-      <svg {...base} width={18} height={18} strokeWidth={2}>
-        <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6L12 3Z" />
-        <path d="M8.5 13.5c1.2-2.8 2.4-2.8 3.5 0s2.3 2.8 3.5 0" />
-      </svg>
-    </span>
-    <span>
-      <div className="brand-name">GasSentinel</div>
-      <div className="brand-sub">Akıllı fabrika gaz takibi</div>
-    </span>
+    <Themed className="brand-icon" light={iconLight} dark={iconDark} />
+    <Themed className="brand-word" light={wordLight} dark={wordDark} alt="GasSentinel" />
   </div>
 )
+
+/** Giriş ekranı: logonun tamamı. */
+export const BrandFull = () => <Themed className="brand-full" light={fullLight} dark={fullDark} alt="GasSentinel: Detect, Alert, Protect" />
 
 export const Moon = (p) => (
   <svg {...base} {...p}>
