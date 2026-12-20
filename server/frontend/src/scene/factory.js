@@ -558,6 +558,10 @@ export function createFactory(host, { rooms, onFrame, reducedMotion }) {
   const anchors = { 'central-01': new THREE.Vector3(0, H + 0.1, -Z) }
   for (const dev of rooms) anchors[dev] = new THREE.Vector3(state[dev].cx, H + 0.1, -Z)
 
+  // Kişi etiketleri figürün baretinin hemen üstünde durur.
+  for (const dev of rooms)
+    state[dev].people.forEach((g, i) => (anchors[`${dev}/${i}`] = g.position.clone().setY(1.6)))
+
   const apply = (dev, t) => {
     const r = state[dev]
     if (!r) return

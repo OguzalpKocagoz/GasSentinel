@@ -164,7 +164,7 @@ svg { flex: none; }
 .scene-host:active { cursor: grabbing; }
 .scene-host canvas { display: block; }
 .tag3d { position: absolute; left: 0; top: 0; visibility: hidden; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font-size: 14px; line-height: 1.3; text-align: left; white-space: nowrap; min-width: max-content; }
-button.tag3d { cursor: pointer; }
+button.tag3d { cursor: pointer; z-index: 1; }
 button.tag3d:hover { border-color: var(--muted); }
 .tag3d b { font-size: 15px; font-weight: 600; }
 .tag3d .level-pill { font-size: 14px; }
@@ -174,10 +174,14 @@ button.tag3d:hover { border-color: var(--muted); }
 .tag3d-meta { color: var(--muted); font-size: 13px; }
 .hub3d { flex-direction: row; align-items: center; gap: 6px; padding: 4px 9px; pointer-events: none; }
 .scene-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg); }
+.who3d { flex-direction: row; gap: 5px; padding: 2px 8px; border-radius: 7px; font-size: 13px; pointer-events: none; }
+.who3d b { font-size: 13px; }
 @media (max-width: 640px) {
   .scene-host { height: 330px; }
   .scene:not(.one) .tag3d-meta, .hub3d { display: none; }
   .tag3d { padding: 5px 9px; }
+  .who3d, .who3d b { font-size: 12px; }
+  .who3d { padding: 1px 6px; }
 }
 
 /* ---------- oda kartı ---------- */
