@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { onAuthStateChanged, signOut } from 'firebase/auth'
+import { AlarmBanner, SoundToggle, useAlarm } from './Alarm.jsx'
 import { api, ROLE_LABEL, roomsOf } from './api.js'
 import { auth, firebaseConfigured } from './firebase.js'
 import { Brand, Moon, Sun } from './icons.jsx'
@@ -116,6 +117,7 @@ function Shell({ user, onLogout }) {
   const live = useLive(user.role)
   const rooms = roomsOf(user.role)
   const now = useNow()
+  const alarm = useAlarm(live, rooms, now)
   const [tab, setTab] = useState(readTab)
   const isAdmin = user.role === 'admin'
   const visible = TABS.filter((t) => !t.admin || isAdmin)
@@ -153,6 +155,7 @@ function Shell({ user, onLogout }) {
             {user.email}
             {` (${ROLE_LABEL[user.role]})`}
           </span>
+          <SoundToggle alarm={alarm} />
           <ThemeToggle />
           <button className="btn ghost small logout" onClick={onLogout}>
             Çıkış
@@ -160,6 +163,7 @@ function Shell({ user, onLogout }) {
         </div>
       </header>
       <main className="content">
+        <AlarmBanner live={live} rooms={rooms} now={now} alarm={alarm} />
         {!live.loaded ? (
           <div className="center muted">Veriler alınıyor…</div>
         ) : active === 'dash' ? (

@@ -8,6 +8,76 @@ Genel resim için `OZET.md`'ye bakın. Bu dosya **kod yazarken referans** olarak
 
 ---
 
+## 0. Şu anki firmware: ne gönderilmeli
+
+Bu bölüm, ESP'lerin **bugün kullandığı kısa formatı** anlatır. Sunucu bunu kabul eder; aşağıdaki mesajları göndermeniz yeterli. Sonraki bölümler tam sözleşmedir: ek alanlar (`boot`, `seq`, `ts`...) tekrar eleme ve kesinti kaydı gibi özellikleri açar.
+
+### Durum
+
+| Mesaj | Topic | Durum (20 Aralık 2026) |
+|---|---|---|
+| Kaynak odası ölçümü | `fab/v1/welding-01/telemetry` | Geliyor |
+| Boya odası ölçümü | `fab/v1/paint-01/telemetry` | **Henüz hiç gelmedi** |
+| Kapı geçişi | `fab/v1/central-01/door` | Geliyor |
+| Merkez bağlantısı / LWT | `fab/v1/central-01/status` | Geliyor |
+| Pencere durumu | `fab/v1/welding-01/state` | **Eksik** |
+| Fan durumu | `fab/v1/paint-01/state` | **Eksik** |
+
+### Mesajlar
+
+**Ölçüm** (2 saniyede bir yeterli):
+```json
+{"v":1,"dev":"room-esp32-02","room":"welding-01","gas":18.50,"temp":24.40,"hum":46.80,"ms":12500}
+```
+
+**Pencere ve fan durumu** (her açılıp kapandığında ve ESP bağlandığında, retain açık):
+```json
+{"v":1,"dev":"room-esp32-02","room":"welding-01","mode":"auto","window":{"deg":90}}
+{"v":1,"dev":"room-esp32-01","room":"paint-01","mode":"auto","fan":{"on":true}}
+```
+`deg`: açık `90`, kapalı `0`. `mode`: `auto` ya da `manual`. Paneldeki Aç / Kapat düğmeleri ancak `mode` `manual` gelince açılır.
+
+**Kapı geçişi** (yalnızca kapı gerçekten açıldığında):
+```json
+{"v":1,"dev":"central-01","uid":"C0DB2332","door":2,"room":"welding-01","action":"enter","ms":15400}
+```
+`action`: `enter` ya da `exit`. Reddedilen kart da gönderilecekse `"granted":false` ekleyin; yoksa sunucu kişiyi içeri girmiş sayar.
+
+**Merkez bağlantısı** (bağlanınca `true`; LWT `false`; ikisi de retain):
+```json
+{"v":1,"dev":"central-01","online":true}
+```
+
+### Sunucunun kabul ettiği kısaltmalar
+
+| Siz | Sunucudaki karşılığı |
+|---|---|
+| `welding-01`, `weld...`, `kaynak...` | `weld-01` |
+| `paint...`, `boya...` | `paint-01` |
+| `"gas": 18.5` | `"gas":{"raw":18.5,"filt":18.5}` |
+| `temp` / `temperature`, `hum` / `humidity` | `temp_c`, `rh` |
+| `dev` donanım adı, `room` oda adı | Topic'teki cihazla eşleşen alan esas alınır |
+
+Topic'teki oda ile mesajdaki oda farklıysa mesaj reddedilir. Yeni bir topic eklerseniz haber verin; EMQX kuralına da eklenmesi gerekir.
+
+### Panelden size gelenler
+
+Bunlar **sunucudaki adlarla** gelir. Dikkat: kaynak odası burada `welding-01` değil, **`weld-01`**.
+
+| Topic | İçerik | Bölüm |
+|---|---|---|
+| `fab/v1/paint-01/cmd`, `fab/v1/weld-01/cmd`, `fab/v1/central-01/cmd` | Komutlar | 6.5 |
+| `fab/v1/paint-01/config`, `fab/v1/weld-01/config` | Gaz eşikleri | 6.7 |
+| `fab/v1/central-01/config` | Kart listesi; `rooms` içinde de `paint-01` / `weld-01` yazar | 6.7 |
+
+### Gaz seviyesi ve alarm
+
+Siz `level` göndermiyorsanız seviyeyi sunucu hesaplar ve alarm geçmişini kendisi yazar (bölüm 7'deki kurallarla). Eşikler Yönetim sayfasından girilir; girilmemişse uyarı **1500**, tehlike **2500** kullanılır. `level` gönderirseniz alarm olaylarını da (`event`, `type: alarm`) siz göndermelisiniz.
+
+**Cevap beklediğimiz soru:** `gas` önceden 414–755 arasındaydı, şimdi 5 civarında geliyor. Birimi ne, fanı ve pencereyi hangi değerlerde açıyorsunuz? Eşikler bu bilgiyle girilecek. O zamana kadar panel her değeri "Normal" gösterir.
+
+---
+
 ## 1. Temel kurallar
 
 1. **Güvenlik kararları cihazda verilir.** Fan, pencere ve kapı izni sunucuya hiç bağlı olmadan çalışmalı. Sunucu sadece izler, kaydeder ve ayar gönderir.
@@ -59,6 +129,7 @@ Hepsi `fab/v1/{dev}/...` biçiminde. `{dev}` verinin **ait olduğu** cihazdır. 
 | `fab/v1/{dev}/telemetry` | ESP → sunucu | 0 | | Her 2 sn'de bir (oda başına) |
 | `fab/v1/{dev}/state` | ESP → sunucu | 1 | ✔ | Durum değişince ve yeniden bağlanınca |
 | `fab/v1/{dev}/event` | ESP → sunucu | 1 | | Olay olduğunda |
+| `fab/v1/central-01/door` | ESP → sunucu | 1 | | Kapı geçişinde (kısa format, bölüm 0). `access` olayının yerine kullanılabilir. |
 | `fab/v1/{dev}/cmd` | sunucu → ESP | 1 | | Yönetici komut verdiğinde |
 | `fab/v1/{dev}/cmd/ack` | ESP → sunucu | 1 | | Her komuta cevap olarak |
 | `fab/v1/{dev}/config` | sunucu → ESP | 1 | ✔ | Ayar değişince |
@@ -74,7 +145,7 @@ Oda için gelen komutu ve ayarı merkez ilgili odaya iletir.
 
 ## 5. Ortak alanlar (zarf)
 
-Cihazdan çıkan **her** mesajda bulunur (LWT hariç; o sabit ve kısa):
+Tam sözleşmede cihazdan çıkan **her** mesajda bulunur (LWT hariç; o sabit ve kısa). Şu anki firmware bunların çoğunu göndermiyor; o durumda zaman olarak mesajın sunucuya geliş anı kullanılır ve aynı mesaj iki kez gelirse iki kez kaydedilebilir.
 
 | Alan | Tip | Anlamı |
 |---|---|---|
@@ -294,7 +365,7 @@ Odalar için eşikler:
 | `danger` | `filt ≥ danger` | **Her zaman açık**, kapatılamaz |
 | `fault` | Gaz sensörü okunamıyor ya da değer mantıksız (ör. sürekli 0 veya 4095) | Güvenli taraf: açık |
 
-**Histerezis:** Seviyeden çıkmak için değerin eşiğin **%10 altına** inmesi gerekir. Örneğin danger eşiği 2500 ise `danger`'dan çıkış 2250'nin altında olur. Böylece değer eşiğin etrafında gidip gelirken fan sürekli açılıp kapanmaz.
+**Histerezis:** Seviyeden çıkmak için değerin eşiğin **%10 altına** inmesi gerekir. Örneğin danger eşiği 2500 ise `danger`'dan çıkış 2250'nin altında olur. Böylece değer eşiğin etrafında gidip gelirken fan sürekli açılıp kapanmaz. Cihaz `level` göndermiyorsa sunucu da seviyeyi aynı kuralla hesaplar.
 
 ---
 
@@ -343,3 +414,4 @@ Bağlantı olayları da kaydedilir: kopma anında `link` / `peer: broker` / `up:
 | Sürüm | Tarih | Değişiklik |
 |---|---|---|
 | v1 | 2026-11 | İlk sürüm |
+| v1 | 2026-12-20 | Bölüm 0 eklendi: firmware'in kısa formatı, `door` topic'i, sunucunun hesapladığı seviye ve alarm. Geriye uyumlu. |

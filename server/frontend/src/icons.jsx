@@ -37,6 +37,18 @@ export const Brand = () => (
 /** Giriş ekranı: logonun tamamı. */
 export const BrandFull = () => <Themed className="brand-full" light={fullLight} dark={fullDark} alt="GasSentinel: Detect, Alert, Protect" />
 
+export const Bell = (p) => (
+  <svg {...base} {...p}>
+    <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9ZM10 20a2.2 2.2 0 0 0 4 0" />
+  </svg>
+)
+
+export const BellOff = (p) => (
+  <svg {...base} {...p}>
+    <path d="M8.2 4.4A6 6 0 0 1 18 9c0 2.4.4 4.1 1 5.3M16.5 16.5h-13S6 15 6 9c0-.7.1-1.3.3-1.9M10 20a2.2 2.2 0 0 0 4 0M3 3l18 18" />
+  </svg>
+)
+
 export const Moon = (p) => (
   <svg {...base} {...p}>
     <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />

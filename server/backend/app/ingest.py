@@ -67,6 +67,9 @@ HEX_RE = re.compile(r"[0-9a-fA-F]{1,16}")
 MIN_VALID_TS = 1_600_000_000_000
 MAX_FUTURE_MS = 24 * 3600 * 1000
 LEVELS = {"warmup", "normal", "warn", "danger", "fault"}
+# Yönetimden eşik girilmemişse kullanılır; frontend/src/api.js DEFAULT_THR ile aynı olmalı.
+DEFAULT_THR = {"warn": 1500, "danger": 2500}
+RANK = {"normal": 0, "warn": 1, "danger": 2}
 ACCESS_REASONS = {"ok", "unknown_card", "no_permission", "room_alarm", "room_offline", "button_timeout"}
 ACK_STATUSES = {"ok", "rejected", "expired"}
 ENVELOPE = ("v", "dev", "via", "boot", "seq", "up_ms", "ts")
@@ -83,6 +86,17 @@ def _num(v):
 
 def _int(v):
     return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def level_for(value: float, cfg: dict | None, current: str | None) -> str:
+    """Gaz değerinin seviyesi. Yükselirken eşikte, düşerken eşiğin %10 altında değişir (protocol.md bölüm 7)."""
+    cfg = cfg or {}
+    warn = cfg["warn"] if cfg.get("warn") is not None else DEFAULT_THR["warn"]
+    danger = cfg["danger"] if cfg.get("danger") is not None else DEFAULT_THR["danger"]
+    cur = RANK.get(current, 0)
+    if value >= danger * (0.9 if cur == 2 else 1):
+        return "danger"
+    return "warn" if value >= warn * (0.9 if cur >= 1 else 1) else "normal"
 
 
 def ts_key(ts: int) -> str:
@@ -215,6 +229,38 @@ class Ingest:
             return cur
 
         self.store.transaction(f"readings_1min/{dev}/{ts_key(minute)}", agg)
+        if row["filt"] is not None and level is None:
+            self._server_level(dev, row["filt"], ts, ts_src, now)
+
+    def _server_level(self, dev, value, ts, ts_src, now):
+        """Cihaz seviye göndermiyorsa sunucu eşiklere göre hesaplar ve değişince alarm olayı yazar."""
+        device = self.store.get(f"devices/{dev}") or {}
+        if (device.get("state") or {}).get("level") in LEVELS:
+            return                                   # cihaz kendi seviyesini ve alarm olaylarını gönderiyor
+        cfg = self.store.get(f"config/{dev}")
+        known = (device.get("alarm") or {}).get("level")
+        if known and level_for(value, cfg, known) == known:
+            return
+        change = {}
+
+        def fn(cur):
+            cur = cur or {}
+            if cur.get("ts", 0) > ts:
+                raise _Skip("stale")
+            new = level_for(value, cfg, cur.get("level"))
+            if new == cur.get("level"):
+                raise _Skip("dup")                   # eşzamanlı başka bir istek aynı değişimi yazdı
+            change.update({"from": cur.get("level") or "normal", "to": new})
+            return {"level": new, "ts": ts}
+
+        try:
+            self.store.transaction(f"devices/{dev}/alarm", fn)
+        except _Skip:
+            return
+        if change["from"] != change["to"]:
+            self.store.set(f"events/srv_{ts}_{dev}_{change['to']}", {
+                "dev": dev, "ts": ts, "ts_src": ts_src, "type": "alarm", "replay": False,
+                "data": {**change, "gas_filt": value, "by": "server"}, "received_ms": now})
 
     # ------------------------------------------------------------------ state
 

@@ -93,6 +93,31 @@ def test_esp_firmware_2026_12_format(ingest, store):
     assert [v["status"] for v in store.get("presence").values()] == ["closed"]
 
 
+def test_server_alarm_when_device_sends_no_level(ingest, store):
+    """ESP seviye göndermiyorsa alarm geçmişini sunucu yazar; eşik çevresinde gidip gelme olay üretmez."""
+    store.set("config/weld-01", {"ver": 1, "warn": 100, "danger": 200})
+    for i, gas in enumerate([50, 99, 100, 95, 91, 210, 185, 205, 179, 150, 60, 250]):
+        assert ingest.handle("fab/v1/welding-01/telemetry", json.dumps({"room": "welding-01", "gas": gas}),
+                             received_ms=NOW + i * 1000) == "ok"
+    ev = sorted((e for e in store.get("events").values() if e["type"] == "alarm"), key=lambda e: e["ts"])
+    assert [(e["data"]["from"], e["data"]["to"], e["data"]["gas_filt"]) for e in ev] == [
+        ("normal", "warn", 100), ("warn", "danger", 210), ("danger", "warn", 179), ("warn", "normal", 60),
+        ("normal", "danger", 250)]
+    assert ev[0]["dev"] == "weld-01" and store.get("devices/weld-01/alarm/level") == "danger"
+    # geç gelen eski ölçüm yeni seviyeyi ezmez
+    old = json.dumps({"room": "welding-01", "gas": 10, "ts": NOW + 500})
+    ingest.handle("fab/v1/welding-01/telemetry", old, received_ms=NOW + 20_000)
+    assert store.get("devices/weld-01/alarm/level") == "danger"
+
+
+def test_no_server_alarm_when_device_sends_level(ingest, store):
+    s = Seq()
+    send(ingest, "paint-01", "telemetry", s.env("paint-01", gas={"raw": 4000, "filt": 4000}, level="danger"))
+    send(ingest, "weld-01", "state", s.env("weld-01", level="normal", mode="auto"))
+    send(ingest, "weld-01", "telemetry", s.env("weld-01", gas={"raw": 4000, "filt": 4000}))
+    assert store.get("events") is None and store.get("devices/weld-01/alarm") is None
+
+
 def test_out_of_order_state_does_not_overwrite(ingest, store):
     s = Seq()
     newer = s.env("paint-01", level="danger", mode="auto", fan={"on": True})

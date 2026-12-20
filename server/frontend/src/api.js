@@ -35,16 +35,17 @@ export const LEVEL = {
   fault: { label: 'Sensör arızası', cls: 'lv-fault' },
 }
 
-/** Yönetimden eşik girilmemişse sitede kullanılan varsayılan eşikler (gaz.filt, ADC 0–4095). */
+/** Yönetimden eşik girilmemişse kullanılan varsayılanlar; backend/app/ingest.py DEFAULT_THR ile aynı olmalı. */
 export const DEFAULT_THR = { warn: 1500, danger: 2500 }
 
 export function thresholds(cfg) {
   return { warn: cfg?.warn ?? DEFAULT_THR.warn, danger: cfg?.danger ?? DEFAULT_THR.danger }
 }
 
-/** Seviye: cihaz gönderiyorsa onunki; göndermiyorsa son gaz değeri eşiklerle karşılaştırılır. */
+/** Seviye: cihaz gönderiyorsa onunki; göndermiyorsa sunucunun hesapladığı (ingest.py, alarm geçmişiyle aynı);
+ *  o da yoksa son gaz değeri eşiklerle karşılaştırılır. */
 export function levelOf(device, cfg) {
-  const sent = device?.state?.level || device?.telemetry?.level
+  const sent = device?.state?.level || device?.telemetry?.level || device?.alarm?.level
   if (sent) return sent
   const v = device?.telemetry?.filt
   if (v == null) return null

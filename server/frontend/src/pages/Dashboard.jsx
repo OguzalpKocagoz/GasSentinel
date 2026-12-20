@@ -1,3 +1,4 @@
+import { lazy, Suspense, useState } from 'react'
 import { Line } from 'react-chartjs-2'
 import { fmtAgo, fmtInside, fmtTime, LEVEL, levelOf, personName, REASON, ROOM_LABEL, thresholds } from '../api.js'
 import TableWrap from '../TableWrap.jsx'
@@ -10,8 +11,8 @@ function inkColor() {
 }
 import { centralOnline, inside, roomLink } from '../useLive.js'
 
-const ALARM = ['danger', 'warn', 'fault']
-
+// three.js büyük olduğu için ayrı dosyada, yalnızca bu sayfada yüklenir.
+const Factory3D = lazy(() => import('../scene/Factory3D.jsx'))
 
 /** Seviye bilgisi: cihaz seviye göndermiyorsa ölçüm varken "seviye yok", hiç veri yokken "veri yok". */
 function levelInfo(device, cfg) {
@@ -29,33 +30,19 @@ function actuatorText(dev, st) {
 
 /** rooms: hesabın görebildiği odalar (yönetici: ikisi, boyacı/kaynakçı: kendi odası). */
 export default function Dashboard({ live, now, rooms }) {
-  const alarming = rooms.filter((d) => ALARM.includes(levelOf(live.devices[d], live.config[d])))
   const alarms = live.events.filter((e) => e.type === 'alarm').slice(0, 5)
-  const danger = alarming.some((d) => levelOf(live.devices[d], live.config[d]) === 'danger')
+
+  const [flat, setFlat] = useState(false) // 3D açılamayan cihazda düz plan gösterilir
 
   return (
     <div className="dash">
-      {alarming.length > 0 && (
-        <section className={`alarm-banner ${danger ? 'danger' : 'warn'}`} role="alert">
-          {alarming.map((d) => {
-            const people = inside(live, d, now)
-            return (
-              <div key={d} className="alarm-row">
-                <strong>
-                  {ROOM_LABEL[d]}: {LEVEL[levelOf(live.devices[d], live.config[d])]?.label}
-                </strong>
-                <span>
-                  {people.length
-                    ? `Odada olduğunu bildiren: ${people.map(personName).join(', ')}`
-                    : 'Odada kayıtlı kimse yok'}
-                </span>
-              </div>
-            )
-          })}
-        </section>
+      {flat ? (
+        <FloorPlan live={live} now={now} rooms={rooms} />
+      ) : (
+        <Suspense fallback={<div className="scene center muted">3D model yükleniyor…</div>}>
+          <Factory3D live={live} now={now} rooms={rooms} onFail={() => setFlat(true)} />
+        </Suspense>
       )}
-
-      <FloorPlan live={live} now={now} rooms={rooms} />
 
       <div className={`grid rooms ${rooms.length === 1 ? 'one' : ''}`}>
         {rooms.map((dev) => (
