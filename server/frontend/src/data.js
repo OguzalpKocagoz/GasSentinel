@@ -60,6 +60,30 @@ export async function presence(limit, room) {
     .slice(0, limit)
 }
 
+export async function personnelExposure(from, to, room) {
+  const sessions = (await presence(500, room)).filter((p) => p.in_ts && p.in_ts <= to && (!p.out_ts || p.out_ts >= from))
+  const rooms = [...new Set(sessions.map((p) => p.room))]
+  const readingsByRoom = Object.fromEntries(await Promise.all(rooms.map(async (dev) => [dev, (await readings(dev, from, to)).rows])))
+  return sessions.map((p) => {
+    const start = Math.max(from, p.in_ts)
+    const end = Math.min(to, p.out_ts || Date.now())
+    const rows = (readingsByRoom[p.room] || []).filter((r) => r.ts >= start && r.ts <= end)
+    const values = (name) => rows.map((r) => Number(r[name])).filter(Number.isFinite)
+    const avgOf = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null
+    const gas = values('filt')
+    const temp = values('temp_c')
+    const rh = values('rh')
+    return {
+      ...p,
+      duration_ms: Math.max(0, end - start),
+      samples: rows.length,
+      gas_avg: avgOf(gas), gas_max: gas.length ? Math.max(...gas) : null,
+      temp_avg: avgOf(temp), temp_max: temp.length ? Math.max(...temp) : null,
+      rh_avg: avgOf(rh), rh_max: rh.length ? Math.max(...rh) : null,
+    }
+  }).sort((a, b) => (b.in_ts || 0) - (a.in_ts || 0))
+}
+
 export async function commands(limit = 200) {
   const snap = await get(query(ref(db, 'commands'), orderByChild('created_ms'), limitToLast(limit)))
   return list(snap).reverse()

@@ -91,6 +91,8 @@ unsigned long lastRfid = 0, deadline = 0;
 String cardUid = "";
 bool apStarted = false;
 IPAddress paintNodeIp, weldNodeIp;
+int centralConfigVer = 0;
+String cardsConfig = "";
 
 struct Button {
   uint8_t pin;
@@ -361,6 +363,16 @@ void publishCommandAck(const String& dev, const String& id, const char* status, 
   sendEvent("fab/v1/" + dev + "/cmd/ack", ack);
 }
 
+void publishCentralState() {
+  String state = "{\"v\":1,\"dev\":\"central-01\",\"cfg_ver\":" + String(centralConfigVer) +
+                 ",\"buffered\":0,\"dropped\":0}";
+  sendEvent("fab/v1/central-01/state", state);
+}
+
+bool cardKnown(const String& uid) {
+  return cardsConfig.length() > 0 && cardsConfig.indexOf("\"uid\":\"" + uid + "\"") >= 0;
+}
+
 bool postRoomRequest(const IPAddress& ip, const char* path, const String& body, String& response) {
   if (ip == IPAddress()) return false;
   HTTPClient http;
@@ -386,7 +398,17 @@ void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
   int suffixLen = isCommand ? 4 : 7;
   String dev = topic.substring(String("fab/v1/").length(), topic.length() - suffixLen);
   if (isConfig) {
-    if (dev == "central-01") return;  // Kart listesi yerel RFID mantigindan bagimsiz saklanir.
+    if (dev == "central-01") {
+      int p = body.indexOf("\"ver\"");
+      int colon = p < 0 ? -1 : body.indexOf(':', p);
+      if (colon >= 0) centralConfigVer = body.substring(colon + 1).toInt();
+      cardsConfig = body;
+      File cfg = LittleFS.open("/cards.json", FILE_WRITE);
+      if (cfg) { cfg.print(body); cfg.close(); }
+      Serial.printf("[CONFIG] Kart listesi uygulandi, ver=%d\n", centralConfigVer);
+      publishCentralState();
+      return;
+    }
     IPAddress target = dev == "paint-01" ? paintNodeIp : dev == "weld-01" ? weldNodeIp : IPAddress();
     String ignored;
     postRoomRequest(target, "/config", body, ignored);
@@ -473,6 +495,12 @@ void handleButton(uint8_t doorNum, DoorController& targetDoor, unsigned long now
   String activeUid = cardUid;
   cardUid = "";
   deadline = 0;
+
+  if (!cardKnown(activeUid)) {
+    Serial.printf("[RFID] Taninmayan kart: %s\n", activeUid.c_str());
+    sendEvent("fab/v1/central-01/event", "{\"v\":1,\"dev\":\"central-01\",\"type\":\"access\",\"uid\":\"" + activeUid + "\",\"room\":\"" + String(targetDoor.name) + "\",\"dir\":null,\"granted\":false,\"reason\":\"unknown_card\"}");
+    return;
+  }
 
   int occIdx = findOccupantIndex(activeUid);
   const char* action = "enter";
@@ -579,6 +607,10 @@ void setup() {
   SPI.begin(); reader.PCD_Init(RFID_SS, RFID_RST);
   Serial.printf("[RFID] Version=0x%02X\n", reader.PCD_ReadRegister(MFRC522::VersionReg));
   if (!LittleFS.begin(true)) Serial.println("[FS] Baslatilamadi");
+  if (LittleFS.exists("/cards.json")) {
+    File cfg = LittleFS.open("/cards.json", FILE_READ);
+    if (cfg) { cardsConfig = cfg.readString(); cfg.close(); }
+  }
   startNetwork();
 
   server.on("/telemetry", HTTP_POST, handleTelemetry);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Line } from 'react-chartjs-2'
+import { Bar, Line } from 'react-chartjs-2'
 import { get, ref } from 'firebase/database'
 import { ACK, ACK_REASON, CAUSE, commandStatus, fmtInside, fmtTime, LEVEL, personName, ROOM_LABEL } from '../api.js'
 import ErrorBoundary from '../ErrorBoundary.jsx'
@@ -19,6 +19,7 @@ const RANGES = [
 
 const LOG_TABS = [
   { id: 'presence', label: 'Giriş-çıkış' },
+  { id: 'exposure', label: 'Personel maruziyeti' },
   { id: 'alarms', label: 'Alarmlar ve arızalar' },
   { id: 'actuators', label: 'Fan / pencere' },
   { id: 'access', label: 'Kart okutma' },
@@ -34,6 +35,7 @@ export default function History({ rooms, isAdmin }) {
   const [error, setError] = useState('')
   const [logTab, setLogTab] = useState('presence')
   const [tick, setTick] = useState(0)
+  const [chartType, setChartType] = useState('line')
 
   const ms = RANGES.find((r) => r.id === range).ms
   const [span, setSpan] = useState({ from: Date.now() - ms, to: Date.now() })
@@ -123,13 +125,18 @@ export default function History({ rooms, isAdmin }) {
           <button className="btn ghost small" onClick={() => setTick((t) => t + 1)}>
             Yenile
           </button>
+          <div className="seg">
+            <button className={chartType === 'line' ? 'on' : ''} onClick={() => setChartType('line')}>Çizgi</button>
+            <button className={chartType === 'bar' ? 'on' : ''} onClick={() => setChartType('bar')}>Sütun</button>
+          </div>
+          <button className="btn ghost small" onClick={() => exportRows(rows, dev)}>CSV dışa aktar</button>
         </div>
         {error && <div className="error">{error}</div>}
         <div className="chart-lg">
           {rows.length === 0 ? (
             <div className="center muted">Bu aralıkta ölçüm yok</div>
           ) : (
-            <Line
+            chartType === 'line' ? <Line
               data={{ datasets }}
               options={{
                 animation: false,
@@ -140,6 +147,18 @@ export default function History({ rooms, isAdmin }) {
                   x: { ...timeScale, min: span.from, max: span.to },
                   y: { position: 'left', beginAtZero: true, title: { display: !narrow, text: 'Gaz (ADC)' } },
                   y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: !narrow, text: '°C / %' } },
+                },
+              }}
+            /> : <Bar
+              data={{ datasets: datasets.filter((d) => !d.label.includes('eşik')) }}
+              options={{
+                animation: false,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } },
+                scales: {
+                  x: { ...timeScale, min: span.from, max: span.to },
+                  y: { beginAtZero: true, title: { display: !narrow, text: 'Ölçüm' } },
                 },
               }}
             />
@@ -169,6 +188,31 @@ export default function History({ rooms, isAdmin }) {
   )
 }
 
+function exportRows(rows, dev) {
+  if (!rows.length) return
+  const columns = ['ts', 'filt', 'max_filt', 'raw', 'temp_c', 'rh']
+  const csv = [columns.join(','), ...rows.map((r) => columns.map((c) => r[c] ?? '').join(','))].join('\n')
+  const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `gassentinel-${dev}-${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+function exportTable(rows, name) {
+  if (!rows.length) return
+  const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((c) => c !== 'data')
+  const csv = [columns.join(','), ...rows.map((row) => columns.map((c) => String(row[c] ?? '').replaceAll('"', '""')).map((v) => `"${v}"`).join(','))].join('\n')
+  const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `gassentinel-${name}-${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 function LogView({ tab, span, room }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
@@ -184,6 +228,7 @@ function LogView({ tab, span, room }) {
       presence: () => data.presence(300, room),
       links: () => data.events(from, to, ['status', 'link', 'boot']),
       commands: () => data.commands(200),
+      exposure: () => data.personnelExposure(span.from, span.to, room),
     }[tab]
     req()
       .then(setRows)
@@ -194,7 +239,8 @@ function LogView({ tab, span, room }) {
 
   if (error) return <div className="error">{error}</div>
   if (!rows) return <div className="muted pad">Yükleniyor…</div>
-  if (tab === 'access') return <AccessTable rows={rows} />
+  if (tab === 'access') return <><div className="row"><span className="muted">Kart okutma kayıtları</span><button className="btn ghost small" onClick={() => exportTable(rows, 'kart-okutma')}>CSV dışa aktar</button></div><AccessTable rows={rows} /></>
+  if (tab === 'exposure') return <ExposureTable rows={rows} />
   if (!rows.length) return <div className="muted pad">Kayıt yok</div>
 
   return (
@@ -361,6 +407,13 @@ function LogView({ tab, span, room }) {
       </table>
     </TableWrap>
   )
+}
+
+function ExposureTable({ rows }) {
+  return <>
+    <div className="row"><span className="hint">Maruziyet, personelin giriş-çıkış süresi içindeki sensör ölçümlerinden hesaplanır. Gaz ADC, sıcaklık °C ve nem % olarak gösterilir.</span><button className="btn ghost small" onClick={() => exportTable(rows, 'personel-maruziyet')}>CSV dışa aktar</button></div>
+    <TableWrap><table><thead><tr><th>Personel</th><th>Oda</th><th>Süre</th><th>Gaz ort.</th><th>Gaz tepe</th><th>Sıcaklık ort.</th><th>Sıcaklık tepe</th><th>Nem ort.</th><th>Ölçüm</th></tr></thead><tbody>{rows.map((p) => <tr key={p.id}><td>{personName(p)}</td><td>{ROOM_LABEL[p.room]}</td><td>{fmtInside(p.duration_ms)}</td><td>{p.gas_avg == null ? '–' : Math.round(p.gas_avg)}</td><td>{p.gas_max == null ? '–' : Math.round(p.gas_max)}</td><td>{p.temp_avg == null ? '–' : `${p.temp_avg.toFixed(1)}°C`}</td><td>{p.temp_max == null ? '–' : `${p.temp_max.toFixed(1)}°C`}</td><td>{p.rh_avg == null ? '–' : `${p.rh_avg.toFixed(1)}%`}</td><td>{p.samples}</td></tr>)}</tbody></table></TableWrap>
+  </>
 }
 
 function TimeCell({ e }) {
