@@ -1,5 +1,8 @@
 import {
+  BarController,
+  BarElement,
   Chart as ChartJS,
+  CategoryScale,
   Filler,
   Legend,
   LinearScale,
@@ -11,7 +14,7 @@ import {
 import 'chartjs-adapter-date-fns'
 import { tr } from 'date-fns/locale'
 
-ChartJS.register(LineElement, PointElement, LinearScale, TimeScale, Tooltip, Legend, Filler)
+ChartJS.register(BarController, BarElement, CategoryScale, LineElement, PointElement, LinearScale, TimeScale, Tooltip, Legend, Filler)
 ChartJS.defaults.font.family = getComputedStyle(document.documentElement).getPropertyValue('--font') || 'system-ui'
 ChartJS.defaults.color = '#8a909a'
 ChartJS.defaults.borderColor = 'rgba(138,144,154,0.18)'
