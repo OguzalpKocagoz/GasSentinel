@@ -119,6 +119,16 @@ function Control({ live, now }) {
                   </div>
                 </div>
               )}
+              <div className="row test-controls">
+                <span className="label">Test</span>
+                <div className="seg">
+                  <button disabled={disabled} onClick={() => send(dev, 'set_led', { on: true })}>LED aç</button>
+                  <button disabled={disabled} onClick={() => send(dev, 'set_led', { on: false })}>LED kapat</button>
+                  <button disabled={disabled} onClick={() => send(dev, 'set_buzzer', { on: true })}>Buzzer aç</button>
+                  <button disabled={disabled} onClick={() => send(dev, 'set_buzzer', { on: false })}>Buzzer kapat</button>
+                  <button disabled={!centralOnline(live, now)} onClick={() => send('central-01', 'open_door', { room: dev })}>Kapıyı aç</button>
+                </div>
+              </div>
             </div>
           )
         })}

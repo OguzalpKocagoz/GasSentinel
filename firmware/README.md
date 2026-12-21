@@ -2,9 +2,9 @@
 
 Bu üç firmware aynı protokol sürümünü kullanır:
 
-- `central_esp32.ino`: ESP32 merkez, RFID/kapılar, MQTT–HTTP köprüsü.
-- `paint_room.ino`: Raspberry Pi Pico W boya odası, fan ve sensörler.
-- `weld_room.ino`: ESP32 kaynak odası, pencere servosu ve sensörler.
+- `central_esp32/central_esp32.ino`: ESP32 merkez, RFID/kapılar, MQTT–HTTP köprüsü.
+- `paint_room/paint_room.ino`: Raspberry Pi Pico W boya odası, fan ve sensörler.
+- `weld_room/weld_room.ino`: ESP32 kaynak odası, pencere servosu ve sensörler.
 
 ## Yükleme sırası
 

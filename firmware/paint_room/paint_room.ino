@@ -486,6 +486,11 @@ void handleRemoteCommand() {
     else if (otomatikMod) { status = "rejected"; reason = "auto_mode"; }
     else if (!on && gasADC >= gasDangerAdc) { status = "rejected"; reason = "danger_lock"; }
     else setFan(on);
+  } else if (cmd == "set_led" || cmd == "set_buzzer") {
+    bool on = false;
+    if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
+    else if (cmd == "set_led") { ledMode = on ? ACT_ON : ACT_OFF; updateAlarmOutputs(millis()); }
+    else { buzzMode = on ? ACT_ON : ACT_OFF; updateAlarmOutputs(millis()); }
   } else { status = "rejected"; reason = "unknown_cmd"; }
   String reply = "{\"status\":\"" + String(status) + "\"";
   if (reason) reply += ",\"reason\":\"" + String(reason) + "\"";

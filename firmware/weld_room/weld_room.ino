@@ -487,6 +487,16 @@ bool commandIntField(const String& json, const char* key, int& value) {
   value = tail.toInt(); return true;
 }
 
+bool commandBoolField(const String& json, const char* key, bool& value) {
+  int p = json.indexOf("\"" + String(key) + "\"");
+  int colon = p < 0 ? -1 : json.indexOf(':', p);
+  if (colon < 0) return false;
+  String tail = json.substring(colon + 1); tail.trim();
+  if (tail.startsWith("true")) { value = true; return true; }
+  if (tail.startsWith("false")) { value = false; return true; }
+  return false;
+}
+
 void publishState() {
   long left = remoteManual ? max(0L, (long)(remoteManualUntil - millis()) / 1000L) : 0;
   String payload = "{\"v\":1,\"dev\":\"weld-01\",\"room\":\"weld-01\",\"level\":\"";
@@ -523,6 +533,13 @@ void handleRemoteCommand() {
       windowMode = deg == 90 ? MODE_FORCE_ON : MODE_FORCE_OFF;
       windowTargetDeg = deg == 90 ? WINDOW_OPEN_DEG : WINDOW_CLOSED_DEG;
     }
+  } else if (cmd == "set_led" || cmd == "set_buzzer") {
+    bool on = false;
+    if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
+    else if (cmd == "set_led") ledMode = on ? MODE_FORCE_ON : MODE_FORCE_OFF;
+    else buzzMode = on ? MODE_FORCE_ON : MODE_FORCE_OFF;
+    updateLED();
+    updateBuzzer(millis());
   } else { status = "rejected"; reason = "unknown_cmd"; }
   String reply = "{\"status\":\"" + String(status) + "\"";
   if (reason) reply += ",\"reason\":\"" + String(reason) + "\"";
