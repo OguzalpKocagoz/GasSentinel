@@ -41,6 +41,7 @@ def free_port():
 def broker():
     port = free_port()
     loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     cfg = {"listeners": {"default": {"type": "tcp", "bind": f"127.0.0.1:{port}"}},
            "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}}}
     b = amqtt.Broker(cfg, loop=loop)

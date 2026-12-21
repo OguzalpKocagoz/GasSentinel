@@ -1,0 +1,713 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DHT.h>
+
+// =======================================
+// BULGUR - BOYA ODASI
+// Raspberry Pi Pico W
+// Arduino-Pico (Earle Philhower)
+// =======================================
+
+// MERKEZ ESP32 AGI
+const char* AP_SSID = "Bulgur";
+const char* AP_PASS = "Bulgur4256";
+
+const IPAddress CENTRAL_IP(192, 168, 4, 1);
+const uint16_t CENTRAL_PORT = 80;
+
+const char* DEV_ID  = "room-picow-01";
+const char* ROOM_ID = "paint-01";
+
+// PINLER
+const uint8_t PIN_FAN     = 15;
+const uint8_t PIN_DHT     = 26;
+const uint8_t PIN_GAS_ADC = 27;
+
+#define BUZZER_PIN    17
+#define LED_ALARM_PIN 18
+
+DHT dht(PIN_DHT, DHT22);
+WebServer commandServer(80);
+
+// NEM ESİKLERİ
+const float HUM_OPEN_TH  = 60.0f;
+const float HUM_CLOSE_TH = 52.0f;
+
+// GAZ ESİKLERİ - HAM ADC
+int gasOnAdc  = 1500;
+int gasOffAdc = 1350;
+int gasDangerAdc = 2500;
+
+// ZAMANLAMA
+const unsigned long SENSOR_INTERVAL_MS = 3000;
+const unsigned long SEND_INTERVAL_MS   = 5000;
+const unsigned long DOOR_POLL_MS       = 2000;
+const unsigned long WIFI_RETRY_MS      = 15000;
+const unsigned long STATUS_INTERVAL_MS = 10000;
+const unsigned long GAS_WARMUP_MS      = 120000;
+const unsigned long BUZZ_TOGGLE_MS     = 350;
+const unsigned long MANUAL_TIMEOUT_MS  = 600000;
+const unsigned int  BUZZ_FREQ_HZ       = 2000;
+
+enum ActMode {
+  ACT_AUTO,
+  ACT_ON,
+  ACT_OFF
+};
+
+// DURUM
+bool fanAcik = false;
+bool otomatikMod = true;
+bool gasAlarm = false;
+bool humAlarm = false;
+bool paintDoorOpen = false; // Boya odasinda iceride personel var mi (1 = var, 0 = yok)
+bool manualDoorOverride = false;
+
+ActMode ledMode = ACT_AUTO;
+ActMode buzzMode = ACT_AUTO;
+
+bool alarmLedAcik = false;
+bool buzzerSesAcik = false;
+
+float sicaklik = NAN;
+float nem = NAN;
+int gasADC = 0;
+float gasPercent = 0;
+
+unsigned long lastSensor = 0;
+unsigned long lastSend = 0;
+unsigned long lastDoorPoll = 0;
+unsigned long lastWifiAttempt = 0;
+unsigned long lastStatus = 0;
+unsigned long lastBuzzToggle = 0;
+unsigned long manualUntil = 0;
+unsigned long telemetryIntervalMs = SEND_INTERVAL_MS;
+int cfgVer = 0;
+
+bool wifiBagliydi = false;
+
+// =======================================
+// FAN, LED VE BUZZER
+// =======================================
+
+void setFan(bool ac) {
+  if (fanAcik == ac) return;
+
+  fanAcik = ac;
+  digitalWrite(PIN_FAN, ac ? HIGH : LOW);
+
+  Serial.println(
+    ac ? "[FAN] ACILDI" : "[FAN] KAPANDI"
+  );
+}
+
+void setAlarmLed(bool ac) {
+  if (alarmLedAcik == ac) return;
+
+  alarmLedAcik = ac;
+  digitalWrite(LED_ALARM_PIN, ac ? HIGH : LOW);
+
+  Serial.printf(
+    "[LED_ALARM] %s (ICERIDE=%d)\n",
+    ac ? "YANDI" : "SONDU",
+    paintDoorOpen ? 1 : 0
+  );
+}
+
+void setBuzzerTone(bool ac) {
+  if (buzzerSesAcik == ac) return;
+
+  buzzerSesAcik = ac;
+  if (ac) {
+    tone(BUZZER_PIN, BUZZ_FREQ_HZ);
+    Serial.println("[BUZZER] SES ACIK");
+  } else {
+    noTone(BUZZER_PIN);
+    digitalWrite(BUZZER_PIN, LOW);
+    Serial.println("[BUZZER] SES KAPALI");
+  }
+}
+
+void updateAlarmOutputs(unsigned long now) {
+  bool herhangiAlarm = gasAlarm || humAlarm;
+
+  bool hedefLed = false;
+  if (ledMode == ACT_ON) {
+    hedefLed = true;
+  } else if (ledMode == ACT_OFF) {
+    hedefLed = false;
+  } else {
+    // Boya odasinda iceride biri varsa (veya ortam alarmi varsa) LED yanik kalir, kimse yoksa soner
+    hedefLed = otomatikMod && (paintDoorOpen || herhangiAlarm);
+  }
+  setAlarmLed(hedefLed);
+
+  if (buzzMode == ACT_ON) {
+    setBuzzerTone(true);
+    return;
+  }
+
+  if (buzzMode == ACT_OFF) {
+    setBuzzerTone(false);
+    return;
+  }
+
+  if (!otomatikMod || !herhangiAlarm) {
+    setBuzzerTone(false);
+    lastBuzzToggle = now;
+    return;
+  }
+
+  if (now - lastBuzzToggle >= BUZZ_TOGGLE_MS) {
+    lastBuzzToggle = now;
+    setBuzzerTone(!buzzerSesAcik);
+  }
+}
+
+// =======================================
+// MERKEZDEN BOYA ODASI DOLULUK DURUMU
+// =======================================
+
+void pollPaintDoor() {
+  if (manualDoorOverride) return;
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[KAPI_MERKEZ] WiFi bagli degil");
+    return;
+  }
+
+  WiFiClient client;
+  client.setTimeout(900);
+
+  if (!client.connect(CENTRAL_IP, CENTRAL_PORT)) {
+    Serial.println("[KAPI_MERKEZ] 192.168.4.1 baglanti hatasi");
+    return;
+  }
+
+  client.print("GET /paint-door HTTP/1.1\r\n");
+  client.print("Host: 192.168.4.1\r\n");
+  client.print("Connection: close\r\n\r\n");
+  client.flush();
+
+  unsigned long startWait = millis();
+  while (!client.available() && client.connected() && millis() - startWait < 1500) {
+    delay(5);
+  }
+
+  String raw = "";
+  while (client.available()) {
+    raw += client.readString();
+  }
+  client.stop();
+
+  int bodyIdx = raw.indexOf("\r\n\r\n");
+  String body = (bodyIdx >= 0) ? raw.substring(bodyIdx + 4) : raw;
+  body.trim();
+
+  Serial.printf("[KAPI_MERKEZ] Yanit='%s'\n", body.c_str());
+
+  if (body == "1" || body == "true" || body == "OPEN") {
+    paintDoorOpen = true;
+  } else if (body == "0" || body == "false" || body == "CLOSED") {
+    paintDoorOpen = false;
+  }
+}
+
+// =======================================
+// GAZ OKUMA
+// =======================================
+
+int readGasADC() {
+  unsigned long toplam = 0;
+
+  for (int i = 0; i < 16; i++) {
+    toplam += analogRead(PIN_GAS_ADC);
+    delayMicroseconds(200);
+  }
+
+  return toplam / 16;
+}
+
+// =======================================
+// SENSORLER VE OTOMATIK KONTROL
+// =======================================
+
+void readSensors() {
+  gasADC = readGasADC();
+  gasPercent = (gasADC / 4095.0f) * 100.0f;
+
+  float yeniNem = dht.readHumidity();
+  float yeniSicaklik = dht.readTemperature();
+
+  if (!isnan(yeniNem) && !isnan(yeniSicaklik)) {
+    nem = yeniNem;
+    sicaklik = yeniSicaklik;
+
+    if (nem >= HUM_OPEN_TH) {
+      humAlarm = true;
+    } else if (nem <= HUM_CLOSE_TH) {
+      humAlarm = false;
+    }
+  } else {
+    Serial.println(
+      "[AM2120] Okuma hatasi, onceki alarm korunuyor"
+    );
+    nem = NAN;
+    sicaklik = NAN;
+  }
+
+  if (millis() >= GAS_WARMUP_MS) {
+    if (gasADC >= gasOnAdc) {
+      gasAlarm = true;
+    } else if (gasADC <= gasOffAdc) {
+      gasAlarm = false;
+    }
+  }
+
+  if (otomatikMod) {
+    setFan(gasAlarm || humAlarm);
+  }
+
+  Serial.println("-------------------------");
+  Serial.print("[MiCS-5524] ADC: ");
+  Serial.println(gasADC);
+  Serial.print("[MiCS-5524] Gas %: ");
+  Serial.println(gasPercent, 2);
+  Serial.print("[AM2120] Sicaklik: ");
+  Serial.println(sicaklik, 1);
+  Serial.print("[AM2120] Nem: ");
+  Serial.println(nem, 1);
+  Serial.printf(
+    "[ALARM] GAS=%d HUM=%d ICERIDE=%d\n",
+    gasAlarm, humAlarm, paintDoorOpen
+  );
+  Serial.printf(
+    "[FAN] %s | LED=%d | BUZZ=%d | AUTO=%d\n",
+    fanAcik ? "ACIK" : "KAPALI",
+    alarmLedAcik,
+    buzzerSesAcik,
+    otomatikMod
+  );
+}
+
+// =======================================
+// WIFI
+// =======================================
+
+void ensureWiFi(unsigned long now) {
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!wifiBagliydi) {
+      wifiBagliydi = true;
+      Serial.print("[WIFI] Bulgur BAGLANDI IP=");
+      Serial.println(WiFi.localIP());
+    }
+    return;
+  }
+
+  if (wifiBagliydi) {
+    wifiBagliydi = false;
+    Serial.println("[WIFI] Bulgur baglantisi koptu");
+  }
+
+  if (lastWifiAttempt == 0 ||
+      now - lastWifiAttempt >= WIFI_RETRY_MS) {
+
+    lastWifiAttempt = now;
+    Serial.println("[WIFI] Bulgur baglaniyor...");
+    WiFi.begin(AP_SSID, AP_PASS);
+  }
+}
+
+// =======================================
+// JSON TELEMETRI
+// =======================================
+
+String jsonNumber(float value, int digits) {
+  if (isnan(value) || isinf(value)) {
+    return "null";
+  }
+  return String(value, digits);
+}
+
+String createPayload(unsigned long now) {
+  String json = "{";
+  json += "\"v\":1,";
+  json += "\"dev\":\"";
+  json += DEV_ID;
+  json += "\",";
+  json += "\"room\":\"";
+  json += ROOM_ID;
+  json += "\",";
+  json += "\"gas\":{\"raw\":";
+  json += String(gasADC);
+  json += ",\"filt\":";
+  json += String(gasADC);
+  json += "}";
+  json += ",";
+  json += "\"temp\":";
+  json += jsonNumber(sicaklik, 2);
+  json += ",";
+  json += "\"hum\":";
+  json += jsonNumber(nem, 2);
+  json += ",";
+  json += "\"occupied\":";
+  json += (paintDoorOpen ? "true" : "false");
+  json += ",";
+  json += "\"ms\":";
+  json += String(now);
+  json += "}";
+  return json;
+}
+
+// =======================================
+// MERKEZE HTTP POST
+// =======================================
+
+void sendTelemetry(unsigned long now) {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[HTTP] Bulgur yok, gonderim atlandi");
+    return;
+  }
+
+  String payload = createPayload(now);
+
+  WiFiClient client;
+  client.setTimeout(1500);
+
+  if (!client.connect(CENTRAL_IP, CENTRAL_PORT)) {
+    Serial.println("[HTTP] Merkeze baglanilamadi");
+    return;
+  }
+
+  client.print("POST /telemetry HTTP/1.1\r\n");
+  client.print("Host: 192.168.4.1\r\n");
+  client.print("Content-Type: application/json\r\n");
+  client.print("Connection: close\r\n");
+  client.print("Content-Length: ");
+  client.print(payload.length());
+  client.print("\r\n\r\n");
+  client.print(payload);
+  client.flush();
+
+  unsigned long baslangic = millis();
+  while (!client.available() &&
+         client.connected() &&
+         millis() - baslangic < 2000) {
+    delay(10);
+  }
+
+  int statusCode = -1;
+  if (client.available()) {
+    String statusLine = client.readStringUntil('\n');
+    statusLine.trim();
+    int bosluk = statusLine.indexOf(' ');
+    if (bosluk >= 0 && statusLine.length() >= bosluk + 4) {
+      statusCode = statusLine.substring(bosluk + 1, bosluk + 4).toInt();
+    }
+  }
+
+  client.stop();
+
+  Serial.print("[HTTP] Kod=");
+  Serial.println(statusCode);
+  Serial.print("[HTTP] JSON=");
+  Serial.println(payload);
+
+  if (statusCode == 200) {
+    Serial.println("[NODE] Merkez telemetriyi kabul etti");
+  } else {
+    Serial.println("[NODE] Gonderim basarisiz");
+  }
+}
+
+String commandStringField(const String& json, const char* key) {
+  String token = "\"" + String(key) + "\"";
+  int p = json.indexOf(token), colon = p < 0 ? -1 : json.indexOf(':', p + token.length());
+  int q1 = colon < 0 ? -1 : json.indexOf('"', colon + 1), q2 = q1 < 0 ? -1 : json.indexOf('"', q1 + 1);
+  return (q1 >= 0 && q2 > q1) ? json.substring(q1 + 1, q2) : "";
+}
+
+bool commandBoolField(const String& json, const char* key, bool& value) {
+  int p = json.indexOf("\"" + String(key) + "\"");
+  int colon = p < 0 ? -1 : json.indexOf(':', p);
+  if (colon < 0) return false;
+  String tail = json.substring(colon + 1); tail.trim();
+  if (tail.startsWith("true")) { value = true; return true; }
+  if (tail.startsWith("false")) { value = false; return true; }
+  return false;
+}
+
+bool commandIntField(const String& json, const char* key, int& value) {
+  int p = json.indexOf("\"" + String(key) + "\"");
+  int colon = p < 0 ? -1 : json.indexOf(':', p);
+  if (colon < 0) return false;
+  String tail = json.substring(colon + 1); tail.trim();
+  if (tail.isEmpty() || !(isDigit(tail[0]) || tail[0] == '-')) return false;
+  value = tail.toInt(); return true;
+}
+
+bool postCentralJson(const char* path, const String& payload) {
+  WiFiClient client;
+  client.setTimeout(1200);
+  if (!client.connect(CENTRAL_IP, CENTRAL_PORT)) return false;
+  client.printf("POST %s HTTP/1.1\r\nHost: 192.168.4.1\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: %u\r\n\r\n",
+                path, (unsigned)payload.length());
+  client.print(payload);
+  unsigned long start = millis();
+  while (!client.available() && client.connected() && millis() - start < 1500) delay(5);
+  String line = client.available() ? client.readStringUntil('\n') : "";
+  client.stop();
+  return line.indexOf(" 200 ") > 0;
+}
+
+void publishState() {
+  long left = otomatikMod ? 0 : max(0L, (long)(manualUntil - millis()) / 1000L);
+  String state = "{\"v\":1,\"dev\":\"paint-01\",\"room\":\"paint-01\",\"level\":\"";
+  state += gasADC >= gasDangerAdc ? "danger" : (gasAlarm || humAlarm) ? "warn" : "normal";
+  state += "\",\"mode\":\"" + String(otomatikMod ? "auto" : "manual") + "\",\"manual_left_s\":";
+  state += otomatikMod ? "null" : String(left);
+  state += ",\"fan\":{\"on\":" + String(fanAcik ? "true" : "false") + "},\"cfg_ver\":" + String(cfgVer) + "}";
+  postCentralJson("/state", state);
+}
+
+void handleRemoteCommand() {
+  String body = commandServer.arg("plain");
+  String cmd = commandStringField(body, "cmd");
+  String mode = commandStringField(body, "mode");
+  const char* status = "ok";
+  const char* reason = nullptr;
+  if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
+    otomatikMod = mode == "auto";
+    manualUntil = otomatikMod ? 0 : millis() + MANUAL_TIMEOUT_MS;
+    if (otomatikMod) setFan(gasAlarm || humAlarm);
+  } else if (cmd == "set_fan") {
+    bool on = false;
+    if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
+    else if (otomatikMod) { status = "rejected"; reason = "auto_mode"; }
+    else if (!on && gasADC >= gasDangerAdc) { status = "rejected"; reason = "danger_lock"; }
+    else setFan(on);
+  } else { status = "rejected"; reason = "unknown_cmd"; }
+  String reply = "{\"status\":\"" + String(status) + "\"";
+  if (reason) reply += ",\"reason\":\"" + String(reason) + "\"";
+  reply += "}";
+  commandServer.send(200, "application/json", reply);
+  publishState();
+}
+
+void handleRemoteConfig() {
+  String body = commandServer.arg("plain");
+  int ver, warn, danger, seconds;
+  if (!commandIntField(body, "ver", ver) || !commandIntField(body, "warn", warn) ||
+      !commandIntField(body, "danger", danger) || !commandIntField(body, "telemetry_s", seconds) ||
+      warn < 0 || danger <= warn || danger > 4095 || seconds < 1 || seconds > 60) {
+    commandServer.send(400, "text/plain", "bad_config"); return;
+  }
+  cfgVer = ver;
+  gasOnAdc = warn;
+  gasOffAdc = max(0, warn - max(10, warn / 10));
+  gasDangerAdc = danger;
+  telemetryIntervalMs = (unsigned long)seconds * 1000UL;
+  commandServer.send(200, "text/plain", "OK");
+  publishState();
+}
+
+// =======================================
+// SERI PORT KOMUTLARI
+// =======================================
+
+void handleSerial() {
+  if (!Serial.available()) return;
+
+  String komut = Serial.readStringUntil('\n');
+  komut.trim();
+  komut.toUpperCase();
+
+  if (komut == "AUTO") {
+    otomatikMod = true;
+    ledMode = ACT_AUTO;
+    buzzMode = ACT_AUTO;
+    manualDoorOverride = false;
+    pollPaintDoor();
+    setFan(gasAlarm || humAlarm);
+    updateAlarmOutputs(millis());
+    Serial.println("[MOD] OTOMATIK");
+
+  } else if (komut == "AC") {
+    otomatikMod = false;
+    setFan(true);
+    Serial.println("[MOD] MANUEL FAN ACIK");
+
+  } else if (komut == "KAPAT") {
+    otomatikMod = false;
+    setFan(false);
+    Serial.println("[MOD] MANUEL FAN KAPALI");
+
+  } else if (komut == "LED AC") {
+    ledMode = ACT_ON;
+    updateAlarmOutputs(millis());
+    Serial.println("[LED_ALARM] MANUEL ACIK");
+
+  } else if (komut == "LED KAPAT") {
+    ledMode = ACT_OFF;
+    updateAlarmOutputs(millis());
+    Serial.println("[LED_ALARM] MANUEL KAPALI");
+
+  } else if (komut == "LED AUTO") {
+    ledMode = ACT_AUTO;
+    updateAlarmOutputs(millis());
+    Serial.println("[LED_ALARM] OTOMATIK");
+
+  } else if (komut == "BUZZ AC") {
+    buzzMode = ACT_ON;
+    updateAlarmOutputs(millis());
+    Serial.println("[BUZZER] MANUEL ACIK");
+
+  } else if (komut == "BUZZ KAPAT") {
+    buzzMode = ACT_OFF;
+    updateAlarmOutputs(millis());
+    Serial.println("[BUZZER] MANUEL KAPALI");
+
+  } else if (komut == "BUZZ AUTO") {
+    buzzMode = ACT_AUTO;
+    updateAlarmOutputs(millis());
+    Serial.println("[BUZZER] OTOMATIK");
+
+  } else if (komut == "KAPI ACIK") {
+    manualDoorOverride = true;
+    paintDoorOpen = true;
+    ledMode = ACT_AUTO;
+    updateAlarmOutputs(millis());
+    Serial.println("[ICERIDE] Manuel VAR simule edildi -> LED YANDI");
+
+  } else if (komut == "KAPI KAPALI") {
+    manualDoorOverride = true;
+    paintDoorOpen = false;
+    ledMode = ACT_AUTO;
+    updateAlarmOutputs(millis());
+    Serial.println("[ICERIDE] Manuel YOK simule edildi -> LED SONDU");
+
+  } else if (komut == "KAPI AUTO") {
+    manualDoorOverride = false;
+    ledMode = ACT_AUTO;
+    pollPaintDoor();
+    updateAlarmOutputs(millis());
+    Serial.println("[ICERIDE] Merkezden okuma moduna donuldu");
+
+  } else if (komut == "DURUM") {
+    Serial.printf(
+      "[DURUM] WIFI=%d OCC=%d FAN=%d LED=%d BUZZ=%d GAS=%d HUM=%d\n",
+      WiFi.status() == WL_CONNECTED,
+      paintDoorOpen, fanAcik, alarmLedAcik, buzzerSesAcik, gasAlarm, humAlarm
+    );
+
+  } else {
+    Serial.println(
+      "[KOMUTLAR] AUTO | AC | KAPAT | LED AC/KAPAT/AUTO | BUZZ AC/KAPAT/AUTO | KAPI ACIK/KAPALI/AUTO | DURUM"
+    );
+  }
+}
+
+// =======================================
+// SETUP
+// =======================================
+
+void setup() {
+  Serial.begin(115200);
+  Serial.setTimeout(50);
+
+  pinMode(LED_BUILTIN, OUTPUT);
+  digitalWrite(LED_BUILTIN, HIGH);
+
+  pinMode(PIN_FAN, OUTPUT);
+  digitalWrite(PIN_FAN, LOW);
+
+  pinMode(LED_ALARM_PIN, OUTPUT);
+  digitalWrite(LED_ALARM_PIN, LOW);
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  analogReadResolution(12);
+  dht.begin();
+
+  delay(2000);
+
+  Serial.println();
+  Serial.println("=========================");
+  Serial.println("BULGUR - BOYA ODASI");
+  Serial.println("Raspberry Pi Pico W");
+  Serial.println("=========================");
+
+  Serial.println("GP15 -> FAN");
+  Serial.println("GP17 -> BUZZER_PIN");
+  Serial.println("GP18 -> LED_ALARM_PIN");
+  Serial.println("GP26 -> AM2120");
+  Serial.println("GP27 -> MiCS-5524");
+
+  Serial.println(
+    "[KOMUTLAR] AUTO | AC | KAPAT | LED AC/KAPAT/AUTO | BUZZ AC/KAPAT/AUTO | KAPI ACIK/KAPALI/AUTO | DURUM"
+  );
+
+  WiFi.begin(AP_SSID, AP_PASS);
+  lastWifiAttempt = millis();
+  commandServer.on("/command", HTTP_POST, handleRemoteCommand);
+  commandServer.on("/config", HTTP_POST, handleRemoteConfig);
+  commandServer.begin();
+}
+
+// =======================================
+// LOOP
+// =======================================
+
+void loop() {
+  unsigned long now = millis();
+
+  commandServer.handleClient();
+  if (!otomatikMod && manualUntil && (long)(now - manualUntil) >= 0) {
+    otomatikMod = true;
+    manualUntil = 0;
+    setFan(gasAlarm || humAlarm);
+    publishState();
+  }
+
+  digitalWrite(LED_BUILTIN, HIGH);
+
+  handleSerial();
+
+  if (lastSensor == 0 ||
+      now - lastSensor >= SENSOR_INTERVAL_MS) {
+    lastSensor = now;
+    readSensors();
+  }
+
+  ensureWiFi(now);
+
+  if (lastDoorPoll == 0 ||
+      now - lastDoorPoll >= DOOR_POLL_MS) {
+    lastDoorPoll = now;
+    pollPaintDoor();
+  }
+
+  updateAlarmOutputs(now);
+
+  if (now - lastSend >= telemetryIntervalMs) {
+    lastSend = now;
+    sendTelemetry(now);
+  }
+
+  if (now - lastStatus >= STATUS_INTERVAL_MS) {
+    lastStatus = now;
+
+    Serial.printf(
+      "[DURUM] FAN=%d OCC=%d LED=%d BUZZ=%d WIFI=%d IP=%s\n",
+      fanAcik,
+      paintDoorOpen,
+      alarmLedAcik,
+      buzzerSesAcik,
+      WiFi.status() == WL_CONNECTED,
+      WiFi.localIP().toString().c_str()
+    );
+  }
+
+  delay(20);
+}
