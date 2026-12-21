@@ -401,6 +401,14 @@ void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
     publishCommandAck(dev, id, "ok");
     return;
   }
+  if (dev == "central-01" && cmd == "open_door") {
+    String room = jsonStringField(body, "room");
+    if (room == "paint-01") triggerDoorOpen(paintDoor, millis());
+    else if (room == "weld-01") triggerDoorOpen(weldDoor, millis());
+    else { publishCommandAck(dev, id, "rejected", "bad_args"); return; }
+    publishCommandAck(dev, id, "ok");
+    return;
+  }
 
   IPAddress target;
   if (dev == "paint-01") target = paintNodeIp;

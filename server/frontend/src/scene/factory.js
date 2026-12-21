@@ -21,6 +21,7 @@ export const VIEWS = {
 }
 
 const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...o })
+const preventPageZoom = (event) => event.preventDefault()
 
 function makeMaterials() {
   return {
@@ -485,7 +486,8 @@ export function createFactory(host, { rooms, onFrame, reducedMotion }) {
   // ---------------------------------------------------------------- kamera
   const camera = new THREE.PerspectiveCamera(28, 1, 2, 120)
   const controls = new OrbitControls(camera, renderer.domElement)
-  controls.enableZoom = false // sayfa kaydırmasını çalmasın
+  controls.enableZoom = true
+  controls.zoomSpeed = 0.7
   controls.enablePan = false
   controls.enableDamping = true
   controls.minPolarAngle = 0.35
@@ -493,6 +495,7 @@ export function createFactory(host, { rooms, onFrame, reducedMotion }) {
   controls.minAzimuthAngle = -1.25
   controls.maxAzimuthAngle = 1.25
   renderer.domElement.style.touchAction = 'pan-y' // telefonda dikey kaydırma sayfaya, yatay sürükleme modele
+  renderer.domElement.addEventListener('wheel', preventPageZoom, { passive: false })
 
   const full = new THREE.Box3(new THREE.Vector3(left - 0.3, -0.4, -Z - 0.2), new THREE.Vector3(right + 0.3, H + 0.35, Z + 0.2))
   const boxOf = (dev) =>
@@ -649,6 +652,7 @@ export function createFactory(host, { rooms, onFrame, reducedMotion }) {
       io.disconnect()
       ro.disconnect()
       document.removeEventListener('visibilitychange', play)
+      renderer.domElement.removeEventListener('wheel', preventPageZoom)
       controls.dispose()
       scene.traverse((o) => {
         o.geometry?.dispose()

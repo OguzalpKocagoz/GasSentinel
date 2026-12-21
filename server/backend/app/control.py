@@ -11,6 +11,9 @@ COMMAND_SPECS = {
     # cmd: (izinli cihazlar, args doğrulayıcı)
     "set_mode": (ROOMS, lambda a: a.get("mode") in ("auto", "manual") and set(a) == {"mode"}),
     "set_fan": (("paint-01",), lambda a: isinstance(a.get("on"), bool) and set(a) == {"on"}),
+    "set_led": (ROOMS, lambda a: isinstance(a.get("on"), bool) and set(a) == {"on"}),
+    "set_buzzer": (ROOMS, lambda a: isinstance(a.get("on"), bool) and set(a) == {"on"}),
+    "open_door": ((CENTRAL,), lambda a: a.get("room") in ROOMS and set(a) == {"room"}),
     "set_window": (("weld-01",), lambda a: isinstance(a.get("deg"), int) and not isinstance(a.get("deg"), bool)
                    and 0 <= a["deg"] <= 90 and set(a) == {"deg"}),
     "resync": ((CENTRAL,), lambda a: a == {}),
