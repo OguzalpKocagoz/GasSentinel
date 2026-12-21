@@ -36,6 +36,7 @@ export default function History({ rooms, isAdmin }) {
   const [logTab, setLogTab] = useState('presence')
   const [tick, setTick] = useState(0)
   const [chartType, setChartType] = useState('line')
+  const [personFilter, setPersonFilter] = useState('all')
 
   const ms = RANGES.find((r) => r.id === range).ms
   const [span, setSpan] = useState({ from: Date.now() - ms, to: Date.now() })
@@ -181,7 +182,7 @@ export default function History({ rooms, isAdmin }) {
         </div>
         {/* key: sekme değişince önceki sekmenin kayıtları yeni tabloya düşmesin */}
         <ErrorBoundary key={logTab}>
-          <LogView tab={logTab} span={span} room={isAdmin ? null : rooms[0]} />
+          <LogView tab={logTab} span={span} room={isAdmin ? null : rooms[0]} personFilter={personFilter} setPersonFilter={setPersonFilter} />
         </ErrorBoundary>
       </section>
     </div>
@@ -213,7 +214,7 @@ function exportTable(rows, name) {
   URL.revokeObjectURL(url)
 }
 
-function LogView({ tab, span, room }) {
+function LogView({ tab, span, room, personFilter, setPersonFilter }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
 
@@ -240,7 +241,7 @@ function LogView({ tab, span, room }) {
   if (error) return <div className="error">{error}</div>
   if (!rows) return <div className="muted pad">Yükleniyor…</div>
   if (tab === 'access') return <><div className="row"><span className="muted">Kart okutma kayıtları</span><button className="btn ghost small" onClick={() => exportTable(rows, 'kart-okutma')}>CSV dışa aktar</button></div><AccessTable rows={rows} /></>
-  if (tab === 'exposure') return <ExposureTable rows={rows} />
+  if (tab === 'exposure') return <ExposureTable rows={rows} personFilter={personFilter} setPersonFilter={setPersonFilter} />
   if (!rows.length) return <div className="muted pad">Kayıt yok</div>
 
   return (
@@ -409,10 +410,16 @@ function LogView({ tab, span, room }) {
   )
 }
 
-function ExposureTable({ rows }) {
+function ExposureTable({ rows, personFilter, setPersonFilter }) {
+  const people = [...new Map(rows.map((p) => [p.uid, personName(p)])).entries()]
+  const visible = personFilter === 'all' ? rows : rows.filter((p) => p.uid === personFilter)
+  const gasTwa = visible.length ? visible.reduce((s, p) => s + (p.gas_twa || 0), 0) / visible.filter((p) => p.gas_twa != null).length : null
+  const score = gasTwa == null ? null : Math.min(100, Math.round((gasTwa / 2500) * 100))
   return <>
-    <div className="row"><span className="hint">Maruziyet, personelin giriş-çıkış süresi içindeki sensör ölçümlerinden hesaplanır. Gaz ADC, sıcaklık °C ve nem % olarak gösterilir.</span><button className="btn ghost small" onClick={() => exportTable(rows, 'personel-maruziyet')}>CSV dışa aktar</button></div>
-    <TableWrap><table><thead><tr><th>Personel</th><th>Oda</th><th>Süre</th><th>Gaz ort.</th><th>Gaz tepe</th><th>Sıcaklık ort.</th><th>Sıcaklık tepe</th><th>Nem ort.</th><th>Ölçüm</th></tr></thead><tbody>{rows.map((p) => <tr key={p.id}><td>{personName(p)}</td><td>{ROOM_LABEL[p.room]}</td><td>{fmtInside(p.duration_ms)}</td><td>{p.gas_avg == null ? '–' : Math.round(p.gas_avg)}</td><td>{p.gas_max == null ? '–' : Math.round(p.gas_max)}</td><td>{p.temp_avg == null ? '–' : `${p.temp_avg.toFixed(1)}°C`}</td><td>{p.temp_max == null ? '–' : `${p.temp_max.toFixed(1)}°C`}</td><td>{p.rh_avg == null ? '–' : `${p.rh_avg.toFixed(1)}%`}</td><td>{p.samples}</td></tr>)}</tbody></table></TableWrap>
+    <div className="row"><span className="hint">TWA, kişinin içeride kaldığı süredeki ölçümlerin zaman ağırlıklı ortalamasıdır. Skor gaz TWA’sının 2500 ADC tehlike eşiğine oranıdır.</span><select value={personFilter} onChange={(e) => setPersonFilter(e.target.value)}><option value="all">Tüm personel</option>{people.map(([uid, name]) => <option key={uid} value={uid}>{name}</option>)}</select><button className="btn ghost small" onClick={() => exportTable(visible, 'personel-maruziyet')}>CSV dışa aktar</button></div>
+    <div className="grid two"><div className="card"><b>Seçili personel gaz TWA</b><div className="zone-value">{gasTwa == null || !Number.isFinite(gasTwa) ? '–' : Math.round(gasTwa)} <span className="unit">ADC</span></div></div><div className="card"><b>Maruziyet skoru</b><div className="zone-value">{score == null || !Number.isFinite(score) ? '–' : `${score}/100`}</div></div></div>
+    {visible.length > 0 && <div className="chart-lg"><Bar data={{ labels: visible.map((p) => personName(p)), datasets: [{ label: 'Gaz TWA (ADC)', data: visible.map((p) => p.gas_twa), backgroundColor: COLORS.gas }, { label: 'Sıcaklık TWA (°C)', data: visible.map((p) => p.temp_twa), backgroundColor: COLORS.temp }] }} options={{ animation: false, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }} /></div>}
+    <TableWrap><table><thead><tr><th>Personel</th><th>Oda</th><th>Süre</th><th>Gaz TWA</th><th>Gaz tepe</th><th>Sıcaklık TWA</th><th>Sıcaklık tepe</th><th>Nem TWA</th><th>Ölçüm</th></tr></thead><tbody>{visible.map((p) => <tr key={p.id}><td>{personName(p)}</td><td>{ROOM_LABEL[p.room]}</td><td>{fmtInside(p.duration_ms)}</td><td>{p.gas_twa == null ? '–' : Math.round(p.gas_twa)}</td><td>{p.gas_max == null ? '–' : Math.round(p.gas_max)}</td><td>{p.temp_twa == null ? '–' : `${Number(p.temp_twa).toFixed(1)}°C`}</td><td>{p.temp_max == null ? '–' : `${Number(p.temp_max).toFixed(1)}°C`}</td><td>{p.rh_twa == null ? '–' : `${Number(p.rh_twa).toFixed(1)}%`}</td><td>{p.samples}</td></tr>)}</tbody></table></TableWrap>
   </>
 }
 
