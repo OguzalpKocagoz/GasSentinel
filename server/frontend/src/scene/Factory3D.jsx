@@ -22,10 +22,14 @@ export default function Factory3D({ live, now, rooms, onFail }) {
   const api = useRef(null)
   const lastDoor = useRef(undefined)
   const [view, setView] = useState('corner')
+  const [error, setError] = useState('')
   const roomKey = rooms.join(',')
 
   useEffect(() => {
     try {
+      const probe = document.createElement('canvas')
+      const gl = probe.getContext('webgl2') || probe.getContext('webgl')
+      if (!gl) throw new Error('WebGL kapalı veya desteklenmiyor')
       api.current = createFactory(host.current, {
         rooms: roomKey.split(','),
         reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -57,6 +61,7 @@ export default function Factory3D({ live, now, rooms, onFail }) {
       })
     } catch (e) {
       console.warn('3D görünüm açılamadı:', e)
+      setError(e?.message || 'WebGL başlatılamadı')
       onFail()
       return
     }
@@ -105,6 +110,7 @@ export default function Factory3D({ live, now, rooms, onFail }) {
   return (
     <section className={`scene ${rooms.length === 1 ? 'one' : ''}`} aria-label="Tesisin 3D modeli">
       <div className="scene-host" ref={host} />
+      {error && <div className="scene-error">3B görünüm kullanılamıyor: {error}. Tarayıcı ayarlarında donanım hızlandırmayı açıp sayfayı yenileyin.</div>}
       {info.map((i) => {
         const lv = LEVEL[i.level] || { label: 'Veri yok', cls: 'lv-none' }
         return (

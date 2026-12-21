@@ -50,7 +50,12 @@ function makeMaterials() {
 
 /** rooms: gösterilecek odalar. Boyacıya yalnızca boya odası, kaynakçıya yalnızca kaynak odası çizilir. */
 export function createFactory(host, { rooms, onFrame, reducedMotion }) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  let renderer
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
+  } catch {
+    renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, powerPreference: 'default' })
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
