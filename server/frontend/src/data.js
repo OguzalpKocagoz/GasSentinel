@@ -73,6 +73,19 @@ export async function personnelExposure(from, to, room) {
     const gas = values('filt')
     const temp = values('temp_c')
     const rh = values('rh')
+    const timeWeighted = (name) => {
+      const points = rows.filter((r) => Number.isFinite(Number(r[name]))).sort((a, b) => a.ts - b.ts)
+      if (!points.length) return null
+      let weighted = 0
+      let total = 0
+      points.forEach((r, i) => {
+        const next = points[i + 1]?.ts || end
+        const weight = Math.max(1, Math.min(60000, next - r.ts))
+        weighted += Number(r[name]) * weight
+        total += weight
+      })
+      return total ? weighted / total : null
+    }
     return {
       ...p,
       duration_ms: Math.max(0, end - start),
@@ -80,6 +93,7 @@ export async function personnelExposure(from, to, room) {
       gas_avg: avgOf(gas), gas_max: gas.length ? Math.max(...gas) : null,
       temp_avg: avgOf(temp), temp_max: temp.length ? Math.max(...temp) : null,
       rh_avg: avgOf(rh), rh_max: rh.length ? Math.max(...rh) : null,
+      gas_twa: timeWeighted('filt'), temp_twa: timeWeighted('temp_c'), rh_twa: timeWeighted('rh'),
     }
   }).sort((a, b) => (b.in_ts || 0) - (a.in_ts || 0))
 }
