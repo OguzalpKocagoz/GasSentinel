@@ -1,4 +1,9 @@
 #include <Arduino.h>
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "secrets.h yok: secrets.example.h dosyasini secrets.h adiyla kopyalayip parolalari yazin."
+#endif
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DHT.h>
@@ -10,8 +15,8 @@
 // =======================================
 
 // MERKEZ ESP32 AGI
-const char* AP_SSID = "Bulgur";
-const char* AP_PASS = "Bulgur4256";
+const char* AP_SSID = SECRET_AP_SSID;
+const char* AP_PASS = SECRET_AP_PASS;
 
 const IPAddress CENTRAL_IP(192, 168, 4, 1);
 const uint16_t CENTRAL_PORT = 80;

@@ -1,4 +1,9 @@
 #include <Arduino.h>
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "secrets.h yok: secrets.example.h dosyasini secrets.h adiyla kopyalayip parolalari yazin."
+#endif
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -13,15 +18,15 @@
 // WiFi: AP+STA. Yerel Bulgur agi HER ZAMAN acik kalir.
 // Internet: Mete. Bulut MQTT sadece Mete bagliyken kullanilir.
 
-const char* UPLINK_SSID = "Mete";
-const char* UPLINK_PASS = "25062003";
-const char* LOCAL_SSID  = "Bulgur";
-const char* LOCAL_PASS  = "Bulgur4256";
+const char* UPLINK_SSID = SECRET_UPLINK_SSID;
+const char* UPLINK_PASS = SECRET_UPLINK_PASS;
+const char* LOCAL_SSID = SECRET_LOCAL_SSID;
+const char* LOCAL_PASS = SECRET_LOCAL_PASS;
 const char* MQTT_HOST   = "v2208877.ala.eu-central-1.emqxsl.com";
 const uint16_t MQTT_PORT = 8883;
 const char* MQTT_ID     = "central-01";
 const char* MQTT_USER   = "central-01";
-const char* MQTT_PASS   = "admin4256.";
+const char* MQTT_PASS = SECRET_MQTT_PASS;
 
 static const char CA_CERT[] PROGMEM = R"EOF(
 -----BEGIN CERTIFICATE-----

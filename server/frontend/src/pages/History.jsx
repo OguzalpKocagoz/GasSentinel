@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Bar, Line } from 'react-chartjs-2'
 import { get, ref } from 'firebase/database'
 import { ACK, ACK_REASON, CAUSE, commandStatus, fmtInside, fmtTime, LEVEL, personName, ROOM_LABEL } from '../api.js'
@@ -218,25 +218,28 @@ function LogView({ tab, span, room, personFilter, setPersonFilter }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
 
-  const load = useCallback(() => {
+  // Kayıt tabloları canlı dinlenir: yeni kart okutma, alarm vb. sayfa yenilenmeden gelir.
+  // Maruziyet ölçümlerden hesaplandığı için yalnızca açılışta ve "Yenile" ile hesaplanır.
+  useEffect(() => {
     setRows(null)
     setError('')
+    const fail = (e) => setError(`Veri alınamadı: ${e.message}`)
     const { from, to } = span
-    const req = {
-      alarms: () => data.events(from, to, ['alarm', 'sensor_fault'], room),
-      actuators: () => data.actuators(from, to, room),
-      access: () => data.access(from, to, room),
-      presence: () => data.presence(300, room),
-      links: () => data.events(from, to, ['status', 'link', 'boot']),
-      commands: () => data.commands(200),
-      exposure: () => data.personnelExposure(span.from, span.to, room),
-    }[tab]
-    req()
-      .then(setRows)
-      .catch((e) => setError(`Veri alınamadı: ${e.message}`))
+    if (tab === 'exposure') {
+      let alive = true
+      data.personnelExposure(from, to, room).then((r) => alive && setRows(r)).catch((e) => alive && fail(e))
+      return () => { alive = false }
+    }
+    const w = data.watch
+    return {
+      alarms: () => w.events(from, ['alarm', 'sensor_fault'], room, setRows, fail),
+      actuators: () => w.actuators(from, room, setRows, fail),
+      access: () => w.access(from, room, setRows, fail),
+      presence: () => w.presence(300, room, setRows, fail),
+      links: () => w.events(from, ['status', 'link', 'boot'], null, setRows, fail),
+      commands: () => w.commands(200, setRows, fail),
+    }[tab]()
   }, [tab, span.from, span.to, room])
-
-  useEffect(load, [load])
 
   if (error) return <div className="error">{error}</div>
   if (!rows) return <div className="muted pad">Yükleniyor…</div>

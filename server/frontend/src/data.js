@@ -1,5 +1,5 @@
 // Geçmiş sorguları: doğrudan Firebase Realtime Database'den.
-import { endAt, equalTo, get, limitToLast, orderByChild, orderByKey, query, ref, startAt } from 'firebase/database'
+import { endAt, equalTo, get, limitToLast, onValue, orderByChild, orderByKey, query, ref, startAt } from 'firebase/database'
 import { db } from './firebase.js'
 
 const RAW_MAX_RANGE_MS = 6 * 3600_000
@@ -49,15 +49,42 @@ export const events = async (from, to, types, room) =>
 export const actuators = (from, to, room) => byTs('actuator_log', from, to, 'dev', room)
 export const access = (from, to, room) => byTs('access_log', from, to, 'room', room)
 
-/** Giriş-çıkış oturumları: içeridekiler en üstte, sonra yeniden eskiye. */
-export async function presence(limit, room) {
-  const rows = room
-    ? await ofRoom('presence', 'room', room)
-    : list(await get(query(ref(db, 'presence'), orderByChild('in_ts'), limitToLast(limit))))
+const presenceQuery = (limit, room) =>
+  room
+    ? query(ref(db, 'presence'), orderByChild('room'), equalTo(room), limitToLast(1000))
+    : query(ref(db, 'presence'), orderByChild('in_ts'), limitToLast(limit))
+
+/** İçeridekiler en üstte, sonra yeniden eskiye. */
+function sortPresence(rows, limit) {
   const last = (p) => p.in_ts || p.out_ts || p.closed_ms || 0
   return rows
     .sort((a, b) => (b.status === 'open') - (a.status === 'open') || last(b) - last(a))
     .slice(0, limit)
+}
+
+/** Giriş-çıkış oturumları. */
+export async function presence(limit, room) {
+  return sortPresence(list(await get(presenceQuery(limit, room))), limit)
+}
+
+/** Geçmiş tablolarının canlı hali: yeni kayıt gelince cb yeniden çağrılır. Dönen fonksiyon dinlemeyi bırakır.
+ *  Bitiş zamanı yoktur; aralığın başından bu ana kadar olan her kayıt gelir. */
+function watchByTs(path, from, field, room, cb, onError) {
+  if (room)
+    return onValue(query(ref(db, path), orderByChild(field), equalTo(room), limitToLast(1000)),
+      (s) => cb(list(s).filter((r) => r.ts >= from).sort((a, b) => b.ts - a.ts)), onError)
+  return onValue(query(ref(db, path), orderByChild('ts'), startAt(from)), (s) => cb(list(s).reverse()), onError)
+}
+
+export const watch = {
+  events: (from, types, room, cb, onError) =>
+    watchByTs('events', from, 'dev', room, (rows) =>
+      cb(rows.filter((e) => !types || types.includes(e.type)).map((e) => ({ ...e, data: e.data || {} }))), onError),
+  actuators: (from, room, cb, onError) => watchByTs('actuator_log', from, 'dev', room, cb, onError),
+  access: (from, room, cb, onError) => watchByTs('access_log', from, 'room', room, cb, onError),
+  presence: (limit, room, cb, onError) => onValue(presenceQuery(limit, room), (s) => cb(sortPresence(list(s), limit)), onError),
+  commands: (limit, cb, onError) =>
+    onValue(query(ref(db, 'commands'), orderByChild('created_ms'), limitToLast(limit)), (s) => cb(list(s).reverse()), onError),
 }
 
 export async function personnelExposure(from, to, room) {

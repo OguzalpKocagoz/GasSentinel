@@ -1,4 +1,9 @@
 #include <Arduino.h>
+#if __has_include("secrets.h")
+#include "secrets.h"
+#else
+#error "secrets.h yok: secrets.example.h dosyasini secrets.h adiyla kopyalayip parolalari yazin."
+#endif
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <WebServer.h>
@@ -7,8 +12,8 @@
 #include <math.h>
 
 // KAYNAK ODASI ESP32 - BULGUR YEREL AGINA BAGLANIP TELEMETRI GONDERIR
-const char* AP_SSID = "Bulgur";
-const char* AP_PASS = "Bulgur4256";
+const char* AP_SSID = SECRET_AP_SSID;
+const char* AP_PASS = SECRET_AP_PASS;
 
 const char* HEALTH_URL    = "http://192.168.4.1/health";
 const char* TELEMETRY_URL = "http://192.168.4.1/telemetry";

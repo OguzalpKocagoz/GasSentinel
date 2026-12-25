@@ -29,6 +29,10 @@ Merkez, MQTT komutunu odanın `/command` endpoint'ine aktarır. Oda komutu uygul
 
 Manuel mod 10 dakika sonra otomatik moda döner. Tehlike seviyesinde fanı kapatma ve pencereyi kapatma komutu cihaz tarafından reddedilir.
 
-## Güvenlik
+## Parolalar
 
-Firmware içindeki Wi-Fi ve MQTT parolaları örnek dosyalarda düz metindir. Bunlar bu konuşmada paylaşılmış olduğundan üretimden önce parolaları değiştirin; tercihen `secrets.h` gibi sürüm kontrolü dışında tutulan bir dosyaya taşıyın.
+Wi-Fi ve MQTT parolaları kodda değil, her klasördeki `secrets.h` dosyasındadır. Bu dosya `.gitignore`'da olduğu için GitHub'a gönderilmez.
+
+İlk kurulumda her klasörde `secrets.example.h` dosyasını `secrets.h` adıyla kopyalayıp değerleri yazın. `secrets.h` yoksa derleme "secrets.h yok" hatasıyla durur.
+
+Eski parolalar GitHub geçmişinde göründüğü için değiştirilmelidir.
