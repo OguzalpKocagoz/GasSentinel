@@ -18,6 +18,7 @@ const RANGES = [
 ]
 
 const LOG_TABS = [
+  { id: 'measurements', label: 'Ölçüm kayıtları' },
   { id: 'presence', label: 'Giriş-çıkış' },
   { id: 'exposure', label: 'Personel maruziyeti' },
   { id: 'alarms', label: 'Alarmlar ve arızalar' },
@@ -52,7 +53,7 @@ export default function History({ rooms, isAdmin, live, now }) {
   const [series, setSeries] = useState(null)
   const [thr, setThr] = useState(null)
   const [error, setError] = useState('')
-  const [logTab, setLogTab] = useState('presence')
+  const [logTab, setLogTab] = useState('measurements')
   const [tick, setTick] = useState(0)
   const [chartType, setChartType] = useState('line')
   const [personFilter, setPersonFilter] = useState('all')
@@ -154,60 +155,65 @@ export default function History({ rooms, isAdmin, live, now }) {
 
   return (
     <div className="history">
-      <section className="card">
-        <div className="toolbar">
-          {rooms.length > 1 ? (
+      <section className="card history-controls-card">
+        <div className="history-controls">
+          <div className="toolbar">
+            {rooms.length > 1 ? (
+              <div className="seg">
+                {rooms.map((d) => (
+                  <button key={d} className={dev === d ? 'on' : ''} onClick={() => setDev(d)}>
+                    {ROOM_LABEL[d]}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <h2>{ROOM_LABEL[dev]}</h2>
+            )}
             <div className="seg">
-              {rooms.map((d) => (
-                <button key={d} className={dev === d ? 'on' : ''} onClick={() => setDev(d)}>
-                  {ROOM_LABEL[d]}
+              {RANGES.map((r) => (
+                <button key={r.id} className={range === r.id ? 'on' : ''} onClick={() => setRange(r.id)}>
+                  {r.label}
                 </button>
               ))}
             </div>
-          ) : (
-            <h2>{ROOM_LABEL[dev]}</h2>
+            <button className="btn ghost small" disabled={refreshing} onClick={refreshNow}>
+              {refreshing ? 'Yenileniyor…' : 'Yenile'}
+            </button>
+            <button
+              className={`btn small ${liveMode ? 'primary' : 'ghost'}`}
+              disabled={deviceOffline || deviceUnknown}
+              onClick={() => setLiveMode((value) => !value)}
+            >
+              {liveMode ? 'Canlı izlemeyi durdur' : 'Canlı izleme'}
+            </button>
+            <div className="seg">
+              <button className={chartType === 'line' ? 'on' : ''} onClick={() => setChartType('line')}>Çizgi</button>
+              <button className={chartType === 'bar' ? 'on' : ''} onClick={() => setChartType('bar')}>Sütun</button>
+            </div>
+            <button className="btn ghost small" onClick={() => exportRows(rows, dev)}>CSV dışa aktar</button>
+          </div>
+          <div className="refresh-status" role="status">
+            <span className={liveMode ? 'live-dot' : 'dot'} />
+            {liveMode ? 'Canlı izleme açık · otomatik yenileme 60 sn' : 'Otomatik yenileme 60 sn'}
+            <span className="muted">Son güncelleme: {lastUpdated ? fmtTime(lastUpdated, true) : 'henüz yok'}</span>
+          </div>
+          {(deviceOffline || deviceUnknown) && (
+            <div className="warn-box">
+              <b>{ROOM_LABEL[dev]} çevrim dışı veya bağlantısı bilinmiyor.</b>{' '}
+              Aşağıdaki veriler geçmiş kayıtlarıdır; canlı veri gibi değerlendirilmemelidir.
+              {liveMode && ' Canlı izleme cihaz bağlantısı gelene kadar durduruldu.'}
+            </div>
           )}
-          <div className="seg">
-            {RANGES.map((r) => (
-              <button key={r.id} className={range === r.id ? 'on' : ''} onClick={() => setRange(r.id)}>
-                {r.label}
-              </button>
-            ))}
-          </div>
-          <button className="btn ghost small" disabled={refreshing} onClick={refreshNow}>
-            {refreshing ? 'Yenileniyor…' : 'Yenile'}
-          </button>
-          <button
-            className={`btn small ${liveMode ? 'primary' : 'ghost'}`}
-            disabled={deviceOffline || deviceUnknown}
-            onClick={() => setLiveMode((value) => !value)}
-          >
-            {liveMode ? 'Canlı izlemeyi durdur' : 'Canlı izleme'}
-          </button>
-          <div className="seg">
-            <button className={chartType === 'line' ? 'on' : ''} onClick={() => setChartType('line')}>Çizgi</button>
-            <button className={chartType === 'bar' ? 'on' : ''} onClick={() => setChartType('bar')}>Sütun</button>
-          </div>
-          <button className="btn ghost small" onClick={() => exportRows(rows, dev)}>CSV dışa aktar</button>
+          {error && <div className="error">{error}</div>}
         </div>
-        <div className="refresh-status" role="status">
-          <span className={liveMode ? 'live-dot' : 'dot'} />
-          {liveMode ? 'Canlı izleme açık · otomatik yenileme 60 sn' : 'Otomatik yenileme 60 sn'}
-          <span className="muted">Son güncelleme: {lastUpdated ? fmtTime(lastUpdated, true) : 'henüz yok'}</span>
-        </div>
-        {(deviceOffline || deviceUnknown) && (
-          <div className="warn-box">
-            <b>{ROOM_LABEL[dev]} çevrim dışı veya bağlantısı bilinmiyor.</b>{' '}
-            Aşağıdaki veriler geçmiş kayıtlarıdır; canlı veri gibi değerlendirilmemelidir.
-            {liveMode && ' Canlı izleme cihaz bağlantısı gelene kadar durduruldu.'}
-          </div>
-        )}
-        {error && <div className="error">{error}</div>}
+      </section>
+
+      <section className="card">
         <div className="chart-lg">
           {rows.length === 0 ? (
             <div className="center muted">Bu aralıkta ölçüm yok</div>
-          ) : (
-            chartType === 'line' ? <Line
+          ) : chartType === 'line' ? (
+            <Line
               data={{ datasets }}
               options={{
                 animation: false,
@@ -220,8 +226,10 @@ export default function History({ rooms, isAdmin, live, now }) {
                   y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: !narrow, text: '°C / %' } },
                 },
               }}
-            /> : <Bar
-              data={{ datasets: datasets.filter((d) => !d.label.includes('eşik')) }}
+            />
+          ) : (
+            <Bar
+              data={{ datasets: datasets.filter((dataset) => !dataset.label.includes('eşik')) }}
               options={{
                 animation: false,
                 maintainAspectRatio: false,
@@ -242,17 +250,6 @@ export default function History({ rooms, isAdmin, live, now }) {
         </p>
       </section>
 
-      <SensorTable
-        rows={rows}
-        dev={dev}
-        cfg={thr}
-        selectedTs={selectedTs}
-        onSelect={(ts) => {
-          setSelectedTs(ts)
-          document.querySelector('.history .chart-lg')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        }}
-      />
-
       <section className="card">
         <div className="seg wrap">
           {LOG_TABS.filter((t) => isAdmin || !t.admin).map((t) => (
@@ -262,11 +259,29 @@ export default function History({ rooms, isAdmin, live, now }) {
           ))}
         </div>
         {/* key: sekme değişince önceki sekmenin kayıtları yeni tabloya düşmesin */}
-        {logTab === 'diagnostics' ? (
+        {logTab === 'measurements' ? (
+          <SensorTable
+            rows={rows}
+            dev={dev}
+            cfg={thr}
+            selectedTs={selectedTs}
+            onSelect={(ts) => {
+              setSelectedTs(ts)
+              document.querySelector('.history .chart-lg')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            }}
+          />
+        ) : logTab === 'diagnostics' ? (
           <LatencyView series={series} rows={rows} setRange={setRange} />
         ) : (
-          <ErrorBoundary key={logTab}>
-            <LogView tab={logTab} span={span} room={isAdmin ? null : rooms[0]} personFilter={personFilter} setPersonFilter={setPersonFilter} />
+          <ErrorBoundary key={`${logTab}-${tick}`}>
+            <LogView
+              tab={logTab}
+              span={span}
+              room={isAdmin ? null : rooms[0]}
+              personFilter={personFilter}
+              setPersonFilter={setPersonFilter}
+              refreshKey={tick}
+            />
           </ErrorBoundary>
         )}
       </section>
@@ -473,7 +488,7 @@ function exportTable(rows, name) {
   URL.revokeObjectURL(url)
 }
 
-function LogView({ tab, span, room, personFilter, setPersonFilter }) {
+function LogView({ tab, span, room, personFilter, setPersonFilter, refreshKey }) {
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
 
@@ -498,7 +513,7 @@ function LogView({ tab, span, room, personFilter, setPersonFilter }) {
       links: () => w.events(from, ['status', 'link', 'boot'], null, setRows, fail),
       commands: () => w.commands(200, setRows, fail),
     }[tab]()
-  }, [tab, span.from, span.to, room])
+  }, [tab, span.from, span.to, room, refreshKey])
 
   if (error) return <div className="error">{error}</div>
   if (!rows) return <div className="muted pad">Yükleniyor…</div>

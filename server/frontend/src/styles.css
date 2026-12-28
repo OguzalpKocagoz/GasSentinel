@@ -407,3 +407,18 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
 .sensor-table tbody tr:hover td, .sensor-table tbody tr.selected-row td { background: var(--soft); }
 .sensor-table tbody tr.selected-row td:first-child { box-shadow: inset 3px 0 var(--brand); }
 .table-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+
+/* ---------- geçmiş ---------- */
+.history-controls-card { position: sticky; top: 8px; z-index: 20; box-shadow: 0 8px 24px rgba(0,0,0,.06); }
+.history-controls { display: flex; flex-direction: column; }
+.history .toolbar { margin-bottom: 8px; }
+.history .chart-lg { min-height: 340px; }
+.history .sensor-table tbody tr { cursor: pointer; }
+.history .seg.wrap { max-height: none; }
+@media (max-width: 640px) {
+  .history-controls-card { position: relative; top: auto; box-shadow: none; }
+  .history .toolbar { align-items: stretch; }
+  .history .toolbar > .seg:first-child, .history .toolbar > .seg:nth-of-type(2), .history .toolbar > .seg:nth-of-type(3) { width: 100%; }
+  .refresh-status .muted { width: 100%; margin-left: 16px; }
+  .history .chart-lg { min-height: 260px; }
+}
