@@ -224,13 +224,27 @@ class Ingest:
         send_delay_ms = (sent_ms - sample_ms if sent_ms is not None and sample_ms is not None
                          and 0 <= sent_ms - sample_ms <= 86_400_000 else None)
         last_http_rtt_ms = _int(msg.get("last_http_rtt_ms"))
-        if last_http_rtt_ms is not None and not 0 <= last_http_rtt_ms <= 30_000:
+        if last_http_rtt_ms is not None and not 1 <= last_http_rtt_ms <= 30_000:
             last_http_rtt_ms = None
+        act_seq = _int(msg.get("act_sample_seq"))
+        previous_diag = self.store.get(f"diagnostics/telemetry/{dev}") or {}
+        new_act_event = (act_seq is not None and act_seq > 0 and
+                         (act_seq != previous_diag.get("act_sample_seq") or
+                          (sample_ms is not None and previous_diag.get("sample_ms", 0) > sample_ms)))
+        act_delay = _int(msg.get("act_delay_ms")) if new_act_event else None
+        if act_delay is not None and not 0 <= act_delay <= 120_000:
+            act_delay = None
+        # Tahmin; RTT onceki HTTP isteginden, tek yon gecikme dogrudan olculmuyor.
+        estimated_total = (send_delay_ms + last_http_rtt_ms // 2 + delivery_ms
+                           if None not in (send_delay_ms, last_http_rtt_ms, delivery_ms) else None)
         diag = {"sample_seq": _int(msg.get("sample_seq")), "sample_ms": _int(msg.get("sample_ms")),
                 "center_rx_ms": _int(msg.get("center_rx_ms")), "center_rx_epoch_ms": center_epoch,
                 "server_rx_epoch_ms": now, "center_to_server_ms": delivery_ms,
                 "sample_latest_epoch_ms": latest_sample_epoch,
                 "sample_to_http_ms": send_delay_ms, "previous_http_rtt_ms": last_http_rtt_ms,
+                "act_delay_ms": act_delay, "act_sample_seq": act_seq,
+                "actuator_on": msg.get("actuator_on") if isinstance(msg.get("actuator_on"), bool) else None,
+                "estimated_sample_to_server_ms": estimated_total,
                 "time_valid": delivery_ms is not None}
         row["diag"] = diag
         key = f"{ts_key(ts)}_{_int(msg.get('seq')) or 0}"
@@ -394,6 +408,13 @@ class Ingest:
             cur["end_to_end_ms"] = now - created if created is not None and 0 <= now - created <= 86_400_000 else None
             cur["room_http_rtt_ms"] = _int(msg.get("room_http_rtt_ms"))
             cur["center_rx_ms"] = _int(msg.get("center_rx_ms"))
+            center_epoch = _int(msg.get("center_rx_epoch_ms"))
+            if center_epoch is not None and created is not None and 0 <= center_epoch - created <= 86_400_000 and 0 <= now - center_epoch <= 86_400_000:
+                cur["server_to_center_ms"] = center_epoch - created
+                cur["center_to_ack_ms"] = now - center_epoch
+            else:
+                cur["server_to_center_ms"] = None
+                cur["center_to_ack_ms"] = None
             cur["room_apply_ms"] = _int(msg.get("room_apply_ms"))
             return cur
 

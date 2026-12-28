@@ -36,8 +36,7 @@ DHT dht(PIN_DHT, DHT22);
 WebServer commandServer(80);
 
 // NEM ESİKLERİ
-const float HUM_OPEN_TH  = 60.0f;
-const float HUM_CLOSE_TH = 52.0f;
+float humOpenTh = 60.0f, humCloseTh = 52.0f, humDangerTh = 80.0f;
 
 // GAZ ESİKLERİ - HAM ADC
 int gasOnAdc  = 1500;
@@ -88,6 +87,8 @@ unsigned long lastDoorPoll = 0;
 unsigned long lastWifiAttempt = 0;
 unsigned long lastStatus = 0;
 unsigned long lastBuzzToggle = 0;
+uint32_t alarmStartedMs = 0, fanDelayMs = 0, fanSampleSeq = 0;
+int alarmLevel = 0, previousAlarmLevel = -1;
 unsigned long manualUntil = 0;
 unsigned long telemetryIntervalMs = SEND_INTERVAL_MS;
 int cfgVer = 0;
@@ -103,6 +104,8 @@ void setFan(bool ac) {
 
   fanAcik = ac;
   digitalWrite(PIN_FAN, ac ? HIGH : LOW);
+  fanDelayMs = millis() - lastSampleMs; // GPIO komutu; fiziksel donus sensorle dogrulanmiyor
+  fanSampleSeq = sampleSequence;
 
   Serial.println(
     ac ? "[FAN] ACILDI" : "[FAN] KAPANDI"
@@ -137,19 +140,29 @@ void setBuzzerTone(bool ac) {
 }
 
 void updateAlarmOutputs(unsigned long now) {
-  bool herhangiAlarm = gasAlarm || humAlarm;
+  alarmLevel = gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh) ? 2 :
+               (gasAlarm || humAlarm ? 1 : 0);
+  if (alarmLevel != previousAlarmLevel) { alarmStartedMs = now; previousAlarmLevel = alarmLevel; }
+  uint32_t phase = now - alarmStartedMs;
 
   bool hedefLed = false;
-  if (ledMode == ACT_ON) {
+  if (alarmLevel == 2) {
+    hedefLed = (phase / 250) % 2 == 0;
+  } else if (ledMode == ACT_ON) {
     hedefLed = true;
   } else if (ledMode == ACT_OFF) {
     hedefLed = false;
   } else {
     // Boya odasinda iceride biri varsa (veya ortam alarmi varsa) LED yanik kalir, kimse yoksa soner
-    hedefLed = otomatikMod && (paintDoorOpen || herhangiAlarm);
+    hedefLed = paintDoorOpen || alarmLevel == 1;
   }
   setAlarmLed(hedefLed);
 
+  if (alarmLevel == 2) {
+    uint32_t t = phase % 5000;
+    setBuzzerTone(t < 500 || (t >= 1000 && t < 1500) || (t >= 2000 && t < 4500));
+    return;
+  }
   if (buzzMode == ACT_ON) {
     setBuzzerTone(true);
     return;
@@ -160,16 +173,8 @@ void updateAlarmOutputs(unsigned long now) {
     return;
   }
 
-  if (!otomatikMod || !herhangiAlarm) {
-    setBuzzerTone(false);
-    lastBuzzToggle = now;
-    return;
-  }
-
-  if (now - lastBuzzToggle >= BUZZ_TOGGLE_MS) {
-    lastBuzzToggle = now;
-    setBuzzerTone(!buzzerSesAcik);
-  }
+  if (alarmLevel == 1) setBuzzerTone(phase < 300 || (phase >= 800 && phase < 1100));
+  else setBuzzerTone(false);
 }
 
 // =======================================
@@ -252,9 +257,9 @@ void readSensors() {
     nem = yeniNem;
     sicaklik = yeniSicaklik;
 
-    if (nem >= HUM_OPEN_TH) {
+    if (nem >= humOpenTh) {
       humAlarm = true;
-    } else if (nem <= HUM_CLOSE_TH) {
+    } else if (nem <= humCloseTh) {
       humAlarm = false;
     }
   } else {
@@ -274,7 +279,7 @@ void readSensors() {
   }
 
   if (otomatikMod) {
-    setFan(gasAlarm || humAlarm);
+    setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
   }
 
   Serial.println("-------------------------");
@@ -367,6 +372,10 @@ String createPayload(unsigned long now) {
   json += ",\"sample_seq\":" + String(sampleSequence);
   json += ",\"sample_ms\":" + String(lastSampleMs);
   json += ",\"last_http_rtt_ms\":" + String(lastHttpRttMs);
+  json += ",\"act_delay_ms\":" + String(fanDelayMs);
+  json += ",\"act_sample_seq\":" + String(fanSampleSeq);
+  json += ",\"actuator_on\":" + String(fanAcik ? "true" : "false");
+  json += ",\"level\":\"" + String(alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal") + "\"";
   json += "}";
   return json;
 }
@@ -479,7 +488,7 @@ bool postCentralJson(const char* path, const String& payload) {
 void publishState() {
   long left = otomatikMod ? 0 : max(0L, (long)(manualUntil - millis()) / 1000L);
   String state = "{\"v\":1,\"dev\":\"paint-01\",\"room\":\"paint-01\",\"level\":\"";
-  state += gasADC >= gasDangerAdc ? "danger" : (gasAlarm || humAlarm) ? "warn" : "normal";
+  state += alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal";
   state += "\",\"mode\":\"" + String(otomatikMod ? "auto" : "manual") + "\",\"manual_left_s\":";
   state += otomatikMod ? "null" : String(left);
   state += ",\"fan\":{\"on\":" + String(fanAcik ? "true" : "false") + "},\"cfg_ver\":" + String(cfgVer) + "}";
@@ -495,7 +504,7 @@ void handleRemoteCommand() {
   if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
     otomatikMod = mode == "auto";
     manualUntil = otomatikMod ? 0 : millis() + MANUAL_TIMEOUT_MS;
-    if (otomatikMod) setFan(gasAlarm || humAlarm);
+    if (otomatikMod) setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
   } else if (cmd == "set_fan") {
     bool on = false;
     if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
@@ -517,16 +526,20 @@ void handleRemoteCommand() {
 
 void handleRemoteConfig() {
   String body = commandServer.arg("plain");
-  int ver, warn, danger, seconds;
+  int ver, warn, danger, seconds, humWarn = 60, humClose = 52, humDanger = 80;
+  commandIntField(body, "hum_warn", humWarn); commandIntField(body, "hum_close", humClose);
+  commandIntField(body, "hum_danger", humDanger);
   if (!commandIntField(body, "ver", ver) || !commandIntField(body, "warn", warn) ||
       !commandIntField(body, "danger", danger) || !commandIntField(body, "telemetry_s", seconds) ||
-      warn < 0 || danger <= warn || danger > 4095 || seconds < 1 || seconds > 60) {
+      warn < 0 || danger <= warn || danger > 4095 || seconds < 1 || seconds > 60 ||
+      humClose < 0 || humWarn <= humClose || humDanger <= humWarn || humDanger > 100) {
     commandServer.send(400, "text/plain", "bad_config"); return;
   }
   cfgVer = ver;
   gasOnAdc = warn;
   gasOffAdc = max(0, warn - max(10, warn / 10));
   gasDangerAdc = danger;
+  humOpenTh = humWarn; humCloseTh = humClose; humDangerTh = humDanger;
   telemetryIntervalMs = (unsigned long)seconds * 1000UL;
   commandServer.send(200, "text/plain", "OK");
   publishState();
@@ -549,7 +562,7 @@ void handleSerial() {
     buzzMode = ACT_AUTO;
     manualDoorOverride = false;
     pollPaintDoor();
-    setFan(gasAlarm || humAlarm);
+    setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
     updateAlarmOutputs(millis());
     Serial.println("[MOD] OTOMATIK");
 
@@ -687,7 +700,7 @@ void loop() {
   if (!otomatikMod && manualUntil && (long)(now - manualUntil) >= 0) {
     otomatikMod = true;
     manualUntil = 0;
-    setFan(gasAlarm || humAlarm);
+    setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
     publishState();
   }
 
@@ -714,6 +727,7 @@ void loop() {
   if (now - lastSend >= telemetryIntervalMs) {
     lastSend = now;
     sendTelemetry(now);
+    if (WiFi.status() == WL_CONNECTED) publishState();
   }
 
   if (now - lastStatus >= STATUS_INTERVAL_MS) {

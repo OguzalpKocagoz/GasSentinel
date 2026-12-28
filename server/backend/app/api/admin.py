@@ -30,6 +30,9 @@ class RoomConfigIn(BaseModel):
     warn: int | None = Field(None, ge=0, le=4095)
     danger: int | None = Field(None, ge=0, le=4095)
     telemetry_s: int = Field(2, ge=1, le=60)
+    hum_warn: int = Field(60, ge=1, le=99)
+    hum_close: int = Field(52, ge=0, le=98)
+    hum_danger: int = Field(80, ge=2, le=100)
 
 
 class CommandIn(BaseModel):
@@ -124,8 +127,11 @@ def put_config(dev: str, body: RoomConfigIn, request: Request, user=Depends(admi
         raise HTTPException(400, "Uyarı ve tehlike eşikleri birlikte girilmeli (ya da ikisi de boş)")
     if body.warn is not None and body.warn >= body.danger:
         raise HTTPException(400, "Uyarı eşiği tehlike eşiğinden küçük olmalı")
+    if not body.hum_close < body.hum_warn < body.hum_danger:
+        raise HTTPException(400, "Nem eşikleri kapama < uyarı < tehlike olmalı")
     sv = request.app.state.services()
-    payload = save_room_config(sv.store, dev, body.warn, body.danger, body.telemetry_s, user["email"])
+    payload = save_room_config(sv.store, dev, body.warn, body.danger, body.telemetry_s, user["email"],
+                               body.hum_warn, body.hum_close, body.hum_danger)
     published = sv.publisher.publish(config_topic(dev), payload, retain=True)
     return {"ok": True, "ver": payload["ver"], "published": published}
 

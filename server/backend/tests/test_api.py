@@ -119,8 +119,16 @@ def test_room_config(client):
     assert client.put("/api/config/paint-01", headers=ADMIN, json={"warn": 1500, "danger": 2500}).status_code == 200
     topic, payload, _ = client.pub.published[-1]
     assert topic == "fab/v1/paint-01/config" and payload["thr"] == {"warn": 1500, "danger": 2500}
-    client.put("/api/config/weld-01", headers=ADMIN, json={})       # boş eşik → cihaz varsayılanı
-    assert client.pub.published[-1][1]["thr"] == {"warn": None, "danger": None}
+    client.put("/api/config/weld-01", headers=ADMIN, json={})       # boş eşik → firmware varsayılanı
+    assert client.pub.published[-1][1]["thr"] == {"warn": 1500, "danger": 2500}
+    assert client.pub.published[-1][1]["hum_warn"] == 60
+    result = client.put("/api/config/weld-01", headers=ADMIN,
+                        json={"hum_close": 48, "hum_warn": 65, "hum_danger": 85})
+    assert result.status_code == 200
+    assert client.pub.published[-1][1]["hum_danger"] == 85
+    assert client.store.get("config/weld-01/hum_close") == 48
+    assert client.put("/api/config/weld-01", headers=ADMIN,
+                      json={"hum_close": 70, "hum_warn": 65, "hum_danger": 85}).status_code == 400
 
 
 def test_commands(client):

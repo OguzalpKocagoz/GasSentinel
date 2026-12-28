@@ -48,15 +48,19 @@ def payload_size(payload: dict) -> int:
     return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
-def room_payload(ver: int, warn, danger, telemetry_s: int) -> dict:
-    return {"v": 1, "ver": ver, "thr": {"warn": warn, "danger": danger}, "telemetry_s": telemetry_s}
+def room_payload(ver: int, warn, danger, telemetry_s: int, hum_warn=60, hum_close=52, hum_danger=80) -> dict:
+    return {"v": 1, "ver": ver, "thr": {"warn": 1500 if warn is None else warn,
+                                          "danger": 2500 if danger is None else danger}, "telemetry_s": telemetry_s,
+            "hum_warn": hum_warn, "hum_close": hum_close, "hum_danger": hum_danger}
 
 
-def save_room_config(store, dev: str, warn, danger, telemetry_s: int, user: str | None) -> dict:
+def save_room_config(store, dev: str, warn, danger, telemetry_s: int, user: str | None,
+                     hum_warn=60, hum_close=52, hum_danger=80) -> dict:
     ver = next_ver(store, dev)
     store.set(f"config/{dev}", {"ver": ver, "warn": warn, "danger": danger, "telemetry_s": telemetry_s,
+                                "hum_warn": hum_warn, "hum_close": hum_close, "hum_danger": hum_danger,
                                 "created_ms": now_ms(), "created_by": user, "applied_ms": None})
-    return room_payload(ver, warn, danger, telemetry_s)
+    return room_payload(ver, warn, danger, telemetry_s, hum_warn, hum_close, hum_danger)
 
 
 def build_cards_config(store, cards: dict | None) -> dict:
@@ -94,5 +98,6 @@ def latest_payloads(store) -> dict[str, dict]:
     for dev in ROOMS:
         r = store.get(f"config/{dev}")
         if r and r.get("ver"):
-            out[dev] = room_payload(r["ver"], r.get("warn"), r.get("danger"), r.get("telemetry_s", 2))
+            out[dev] = room_payload(r["ver"], r.get("warn"), r.get("danger"), r.get("telemetry_s", 2),
+                                    r.get("hum_warn", 60), r.get("hum_close", 52), r.get("hum_danger", 80))
     return out

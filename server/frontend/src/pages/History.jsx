@@ -27,6 +27,20 @@ const LOG_TABS = [
   { id: 'commands', label: 'Komutlar', admin: true },
 ]
 
+function latencyStats(rows, field) {
+  const values = rows.map((r) => r.diag?.[field]).filter((n) => Number.isFinite(n) && n >= 0).sort((a, b) => a - b)
+  const at = (p) => values[Math.ceil(p * values.length) - 1] ?? null
+  return { count: values.length, median: at(0.5), p95: at(0.95), max: values.at(-1) ?? null }
+}
+
+const LATENCY_FIELDS = [
+  ['sample_to_http_ms', 'Örnek → HTTP'],
+  ['previous_http_rtt_ms', 'Önceki HTTP RTT'],
+  ['act_delay_ms', 'Aktüatör komutu'],
+  ['center_to_server_ms', 'Merkez → sunucu'],
+  ['estimated_sample_to_server_ms', 'Toplam tahmin'],
+]
+
 export default function History({ rooms, isAdmin }) {
   const [dev, setDev] = useState(rooms[0])
   const [range, setRange] = useState('1h')
@@ -172,6 +186,26 @@ export default function History({ rooms, isAdmin }) {
         </p>
       </section>
 
+      {series?.resolution === 'raw' && (
+        <section className="card">
+          <h2 className="card-title">Otomatik test kayıtları</h2>
+          <p className="hint">Her satır gerçek bir telemetri örneğidir. Ağın tek yönlü süresi yaklaşık değerdir; merkez ve sunucu saatleri eşitlenmemişse ilgili sütunlar boş kalır.</p>
+          <TableWrap><table><thead><tr><th>Aşama</th><th>Kayıt</th><th>Ortanca</th><th>p95</th><th>En yüksek</th></tr></thead>
+            <tbody>{LATENCY_FIELDS.map(([field, name]) => {
+              const stats = latencyStats(rows, field)
+              return <tr key={field}><td>{name}</td><td>{stats.count}</td>
+                {[stats.median, stats.p95, stats.max].map((n, i) => <td key={i}>{n == null ? '—' : `${n} ms`}</td>)}</tr>
+            })}</tbody>
+          </table></TableWrap>
+          <TableWrap><table><thead><tr><th>Sunucu zamanı</th><th>Örnek #</th><th>Örnek → HTTP</th><th>Önceki HTTP RTT</th><th>Aktüatör (tetikleyen #)</th><th>Merkez → sunucu</th><th>Toplam tahmin</th></tr></thead>
+            <tbody>{rows.filter((r) => r.diag).slice(-30).reverse().map((r) => <tr key={r.id}>
+              <td>{fmtTime(r.diag.server_rx_epoch_ms, true)}</td><td>{r.diag.sample_seq ?? '—'}</td>
+              {['sample_to_http_ms', 'previous_http_rtt_ms', 'act_delay_ms', 'center_to_server_ms', 'estimated_sample_to_server_ms'].map((k) =>
+                <td key={k}>{r.diag[k] == null ? '—' : `${r.diag[k]} ms${k === 'act_delay_ms' ? ` (#${r.diag.act_sample_seq})` : ''}`}</td>)}</tr>)}</tbody>
+          </table></TableWrap>
+        </section>
+      )}
+
       <section className="card">
         <div className="seg wrap">
           {LOG_TABS.filter((t) => isAdmin || !t.admin).map((t) => (
@@ -191,8 +225,8 @@ export default function History({ rooms, isAdmin }) {
 
 function exportRows(rows, dev) {
   if (!rows.length) return
-  const columns = ['ts', 'filt', 'max_filt', 'raw', 'temp_c', 'rh']
-  const csv = [columns.join(','), ...rows.map((r) => columns.map((c) => r[c] ?? '').join(','))].join('\n')
+  const columns = ['ts', 'filt', 'max_filt', 'raw', 'temp_c', 'rh', 'sample_seq', 'sample_to_http_ms', 'previous_http_rtt_ms', 'act_sample_seq', 'act_delay_ms', 'center_to_server_ms', 'estimated_sample_to_server_ms']
+  const csv = [columns.join(','), ...rows.map((r) => columns.map((c) => r[c] ?? r.diag?.[c] ?? '').join(','))].join('\n')
   const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -385,6 +419,7 @@ function LogView({ tab, span, room, personFilter, setPersonFilter }) {
                 <th>Komut</th>
                 <th>Kim</th>
                 <th>Sonuç</th>
+                <th>Sunucu → merkez</th><th>Merkez → oda RTT</th><th>Merkez → yanıt</th><th>Uçtan uca</th>
               </tr>
             </thead>
             <tbody>
@@ -402,6 +437,10 @@ function LogView({ tab, span, room, personFilter, setPersonFilter }) {
                       {ACK[st] || st}
                       {c.reason ? ` (${ACK_REASON[c.reason] || c.reason})` : ''}
                     </td>
+                    <td>{c.server_to_center_ms == null ? '—' : `${c.server_to_center_ms} ms`}</td>
+                    <td>{c.room_http_rtt_ms == null ? '—' : `${c.room_http_rtt_ms} ms`}</td>
+                    <td>{c.center_to_ack_ms == null ? '—' : `${c.center_to_ack_ms} ms`}</td>
+                    <td>{c.end_to_end_ms == null ? '—' : `${c.end_to_end_ms} ms`}</td>
                   </tr>
                 )
               })}

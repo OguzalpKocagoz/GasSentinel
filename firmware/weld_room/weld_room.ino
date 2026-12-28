@@ -34,8 +34,7 @@ const uint8_t PIN_BUZZER = 19; // Kisi icerideyken maruziyet asilirsa oter
 const uint8_t  SERVO_WINDOW_PIN  = 18;
 const int      WINDOW_CLOSED_DEG = 25;
 const int      WINDOW_OPEN_DEG   = 55;
-const float    HUM_OPEN_TH       = 60.0f;
-const float    HUM_CLOSE_TH      = 52.0f;
+float humOpenTh = 60.0f, humCloseTh = 52.0f, humDangerTh = 80.0f;
 const float    GAS_CLOSE_MARGIN  = 5.0f;  // Gaz kapama histerezisi (gasLimit - 5.0)
 const uint32_t WINDOW_STEP_MS    = 60;    // Her 1 derece arasi bekleme
 
@@ -109,6 +108,8 @@ ControlMode windowMode = MODE_AUTO;
 
 bool ledState  = false;
 bool buzzState = false;
+uint32_t alarmStartedMs = 0, windowDelayMs = 0, windowTriggerMs = 0, windowTriggerSeq = 0, windowCompletedSeq = 0;
+int alarmLevel = 0, previousAlarmLevel = -1;
 
 // --- SENSOR OKUMA ---
 float readGas() {
@@ -148,21 +149,23 @@ float getGasCloseThreshold() {
 
 void updateWindowTargetByEnvironment(float hum, float gas, bool hasGas) {
   bool humValid = (!isnan(hum) && hum >= 0.0f);
-  bool humHigh  = humValid && (hum >= HUM_OPEN_TH);
-  bool gasHigh  = hasGas && (gas >= gasLimit);
+  bool humHigh  = humValid && (hum >= humOpenTh);
+  bool gasHigh  = (hasGas && (gas >= gasLimit)) || exposureAlarm;
 
-  bool humSafe  = (!humValid) || (hum <= HUM_CLOSE_TH);
+  bool humSafe  = (!humValid) || (hum <= humCloseTh);
   float gasCloseTh = getGasCloseThreshold();
-  bool gasSafe  = (!hasGas) || (gas <= gasCloseTh);
+  bool gasSafe  = !exposureAlarm && ((!hasGas) || (gas <= gasCloseTh));
 
   if ((humHigh || gasHigh) && windowTargetDeg != WINDOW_OPEN_DEG) {
     windowTargetDeg = WINDOW_OPEN_DEG;
+    windowTriggerMs = lastSampleMs; windowTriggerSeq = sampleSequence;
     Serial.printf("[PENCERE] Hedef ACILIS (%d deg) | Gaz=%.2f%% (esik %.2f%%) Nem=%.1f%% (esik %.1f%%)\n",
-                  windowTargetDeg, gas, gasLimit, humValid ? hum : -1.0f, HUM_OPEN_TH);
+                  windowTargetDeg, gas, gasLimit, humValid ? hum : -1.0f, humOpenTh);
   } else if (humSafe && gasSafe && windowTargetDeg != WINDOW_CLOSED_DEG) {
     windowTargetDeg = WINDOW_CLOSED_DEG;
+    windowTriggerMs = lastSampleMs; windowTriggerSeq = sampleSequence;
     Serial.printf("[PENCERE] Hedef KAPANIS (%d deg) | Gaz<=%.2f%% ve Nem<=%.1f%%\n",
-                  windowTargetDeg, gasCloseTh, HUM_CLOSE_TH);
+                  windowTargetDeg, gasCloseTh, humCloseTh);
   }
 }
 
@@ -301,9 +304,9 @@ void updateExposure(unsigned long now) {
 
 // --- LED VE BUZZER KONTROLU ---
 void updateLED() {
-  bool target = (occupants > 0);
-  if (ledMode == MODE_FORCE_ON)  target = true;
-  if (ledMode == MODE_FORCE_OFF) target = false;
+  bool target = alarmLevel == 2 ? ((millis() - alarmStartedMs) / 250) % 2 == 0 : occupants > 0 || alarmLevel == 1;
+  if (alarmLevel != 2 && ledMode == MODE_FORCE_ON)  target = true;
+  if (alarmLevel != 2 && ledMode == MODE_FORCE_OFF) target = false;
 
   if (ledState != target) {
     ledState = target;
@@ -330,6 +333,14 @@ void setBuzzerOutput(bool on) {
 }
 
 void updateBuzzer(unsigned long now) {
+  alarmLevel = (lastGasRaw >= dangerRaw || (!isnan(lastHum) && lastHum >= humDangerTh) || exposureAlarm) ? 2 :
+               ((gasValid && lastGas >= gasLimit) || (!isnan(lastHum) && lastHum >= humOpenTh) ? 1 : 0);
+  if (alarmLevel != previousAlarmLevel) { previousAlarmLevel = alarmLevel; alarmStartedMs = now; }
+  if (alarmLevel == 2) {
+    uint32_t t = (now - alarmStartedMs) % 5000;
+    setBuzzerOutput(t < 500 || (t >= 1000 && t < 1500) || (t >= 2000 && t < 4500));
+    return;
+  }
   if (buzzMode == MODE_FORCE_ON) {
     setBuzzerOutput(true);
     return;
@@ -340,16 +351,9 @@ void updateBuzzer(unsigned long now) {
     return;
   }
 
-  if (!exposureAlarm || occupants <= 0) {
-    setBuzzerOutput(false);
-    lastBuzzToggle = now;
-    return;
-  }
-
-  if (now - lastBuzzToggle >= BUZZ_TOGGLE_MS) {
-    lastBuzzToggle = now;
-    setBuzzerOutput(!buzzState);
-  }
+  uint32_t phase = now - alarmStartedMs;
+  if (alarmLevel == 1) setBuzzerOutput(phase < 300 || (phase >= 800 && phase < 1100));
+  else setBuzzerOutput(false);
 }
 
 // --- PENCERE SERVO ---
@@ -364,6 +368,13 @@ void stepWindowServo(unsigned long now) {
     windowCurrentDeg--;
   }
   windowServo.write(windowCurrentDeg);
+  if (windowCurrentDeg == windowTargetDeg) {
+    if (windowTriggerSeq) {
+      windowDelayMs = now - windowTriggerMs; // servo komutu tamamlama; mekanik konum sensoru yok
+      windowCompletedSeq = windowTriggerSeq;
+    }
+    publishState();
+  }
 }
 
 // --- WIFI & TELEMETRI ---
@@ -442,11 +453,11 @@ void sendTelemetry(unsigned long now) {
   String tempStr = jsonNumberOrNull(lastTemp);
   String humStr  = jsonNumberOrNull(lastHum);
 
-  char payload[384];
+  char payload[480];
   int len = snprintf(
     payload,
     sizeof(payload),
-    "{\"v\":1,\"dev\":\"%s\",\"room\":\"%s\",\"gas\":{\"raw\":%u,\"filt\":%u},\"temp\":%s,\"hum\":%s,\"occupants\":%d,\"exposureSec\":%lu,\"alarm\":%s,\"window\":%d,\"ms\":%lu,\"sample_seq\":%lu,\"sample_ms\":%lu,\"last_http_rtt_ms\":%lu}",
+    "{\"v\":1,\"dev\":\"%s\",\"room\":\"%s\",\"gas\":{\"raw\":%u,\"filt\":%u},\"temp\":%s,\"hum\":%s,\"occupants\":%d,\"exposureSec\":%lu,\"alarm\":%s,\"window\":%d,\"ms\":%lu,\"sample_seq\":%lu,\"sample_ms\":%lu,\"last_http_rtt_ms\":%lu,\"act_delay_ms\":%lu,\"act_sample_seq\":%lu,\"actuator_on\":%s,\"level\":\"%s\"}",
     DEV_ID,
     ROOM_ID,
     (unsigned)lastGasRaw,
@@ -460,7 +471,11 @@ void sendTelemetry(unsigned long now) {
     (unsigned long)now,
     (unsigned long)sampleSequence,
     (unsigned long)lastSampleMs,
-    (unsigned long)lastHttpRttMs
+    (unsigned long)lastHttpRttMs,
+    (unsigned long)windowDelayMs,
+    (unsigned long)windowCompletedSeq,
+    windowCurrentDeg == WINDOW_OPEN_DEG ? "true" : "false",
+    alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal"
   );
 
   if (len <= 0 || len >= (int)sizeof(payload)) {
@@ -522,10 +537,13 @@ bool commandBoolField(const String& json, const char* key, bool& value) {
 void publishState() {
   long left = remoteManual ? max(0L, (long)(remoteManualUntil - millis()) / 1000L) : 0;
   String payload = "{\"v\":1,\"dev\":\"weld-01\",\"room\":\"weld-01\",\"level\":\"";
-  payload += exposureAlarm ? "danger" : (gasValid && lastGas >= gasLimit ? "warn" : "normal");
+  payload += alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal";
   payload += "\",\"mode\":\"" + String(remoteManual ? "manual" : "auto") + "\",\"manual_left_s\":";
   payload += remoteManual ? String(left) : "null";
-  payload += ",\"window\":{\"deg\":" + String(windowTargetDeg == WINDOW_OPEN_DEG ? 90 : 0) + "},\"cfg_ver\":" + String(cfgVer) + "}";
+  payload += ",\"window\":{\"deg\":" + String(windowCurrentDeg == WINDOW_OPEN_DEG ? 90 : 0) +
+             ",\"actual_deg\":" + String(windowCurrentDeg) + ",\"target_deg\":" + String(windowTargetDeg) +
+             ",\"moving\":" + String(windowCurrentDeg != windowTargetDeg ? "true" : "false") +
+             "},\"cfg_ver\":" + String(cfgVer) + "}";
   HTTPClient http;
   http.setTimeout(1200);
   if (http.begin("http://192.168.4.1/state")) {
@@ -553,7 +571,8 @@ void handleRemoteCommand() {
     else if (deg == 0 && (exposureAlarm || lastGasRaw >= dangerRaw)) { status = "rejected"; reason = "danger_lock"; }
     else {
       windowMode = deg == 90 ? MODE_FORCE_ON : MODE_FORCE_OFF;
-      windowTargetDeg = deg == 90 ? WINDOW_OPEN_DEG : WINDOW_CLOSED_DEG;
+    windowTargetDeg = deg == 90 ? WINDOW_OPEN_DEG : WINDOW_CLOSED_DEG;
+      windowTriggerMs = millis(); windowTriggerSeq = 0; windowCompletedSeq = 0;
     }
   } else if (cmd == "set_led" || cmd == "set_buzzer") {
     bool on = false;
@@ -572,15 +591,19 @@ void handleRemoteCommand() {
 
 void handleRemoteConfig() {
   String body = commandServer.arg("plain");
-  int ver, warn, danger, seconds;
+  int ver, warn, danger, seconds, humWarn = 60, humClose = 52, humDanger = 80;
+  commandIntField(body, "hum_warn", humWarn); commandIntField(body, "hum_close", humClose);
+  commandIntField(body, "hum_danger", humDanger);
   if (!commandIntField(body, "ver", ver) || !commandIntField(body, "warn", warn) ||
       !commandIntField(body, "danger", danger) || !commandIntField(body, "telemetry_s", seconds) ||
-      warn < 0 || danger <= warn || danger > 4095 || seconds < 1 || seconds > 60) {
+      warn < 0 || danger <= warn || danger > 4095 || seconds < 1 || seconds > 60 ||
+      humClose < 0 || humWarn <= humClose || humDanger <= humWarn || humDanger > 100) {
     commandServer.send(400, "text/plain", "bad_config"); return;
   }
   cfgVer = ver;
   gasLimit = (warn / 4095.0f) * 100.0f;
   dangerRaw = (uint16_t)danger;
+  humOpenTh = humWarn; humCloseTh = humClose; humDangerTh = humDanger;
   telemetryIntervalMs = (unsigned long)seconds * 1000UL;
   commandServer.send(200, "text/plain", "OK");
   if (windowMode == MODE_AUTO) updateWindowTargetByEnvironment(lastHum, lastGas, gasValid);
@@ -744,14 +767,15 @@ void loop() {
   }
 
   updateExposure(now);
-  updateLED();
   updateBuzzer(now);
+  updateLED();
   stepWindowServo(now);
 
   now = millis();
   if (now - lastSendTime >= telemetryIntervalMs) {
     lastSendTime = now;
     sendTelemetry(now);
+    if (WiFi.status() == WL_CONNECTED) publishState();
   }
 
   delay(15);

@@ -101,6 +101,7 @@ bool apStarted = false;
 IPAddress paintNodeIp, weldNodeIp;
 int centralConfigVer = 0;
 String cardsConfig = "";
+uint64_t commandRxEpoch = 0;
 
 // ISR yalnizca olayi isaretler; RFID, HTTP ve servo islemleri loop'ta yapilir.
 volatile bool paintEdge = false, weldEdge = false;
@@ -369,6 +370,11 @@ void publishCommandAck(const String& dev, const String& id, const char* status, 
                "\",\"status\":\"" + status + "\"";
   if (reason && *reason) ack += ",\"reason\":\"" + String(reason) + "\"";
   if (centerRxMs) ack += ",\"center_rx_ms\":" + String(centerRxMs);
+  if (commandRxEpoch) {
+    char epochBuf[24];
+    snprintf(epochBuf, sizeof(epochBuf), "%llu", (unsigned long long)commandRxEpoch);
+    ack += ",\"center_rx_epoch_ms\":" + String(epochBuf);
+  }
   if (roomRttMs) ack += ",\"room_http_rtt_ms\":" + String(roomRttMs);
   if (roomApplyMs) ack += ",\"room_apply_ms\":" + String(roomApplyMs);
   ack += "}";
@@ -400,6 +406,7 @@ bool postRoomRequest(const IPAddress& ip, const char* path, const String& body, 
 
 void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
   const uint32_t commandRxMs = millis();
+  commandRxEpoch = epochMs();
   String topic(topicRaw), body;
   body.reserve(len + 1);
   for (unsigned int i = 0; i < len; ++i) body += (char)payload[i];
@@ -559,7 +566,7 @@ void handleTelemetry() {
   const uint32_t received = millis();
   const uint64_t receivedEpoch = epochMs();
   String body = server.arg("plain");
-  if (body.length() < 2 || body.length() > 350 || body[0] != '{' || body[body.length() - 1] != '}') {
+  if (body.length() < 2 || body.length() > 700 || body[0] != '{' || body[body.length() - 1] != '}') {
     server.send(400, "text/plain", "Gecersiz JSON boyutu/formati"); return;
   }
   String room = extractRoom(body);
@@ -574,7 +581,7 @@ void handleTelemetry() {
   if (room == "paint-01") { paintNodeIp = peer; lastPaintRx = received; lastPaintSeq = sampleSeq; }
   else { weldNodeIp = peer; lastWeldRx = received; lastWeldSeq = sampleSeq; }
   String topic = "fab/v1/" + room + "/telemetry";
-  // En fazla 350 baytlik oda mesaji, merkezin alis saatini ekleyince de MQTT tamponuna sigar.
+  // Boyut denetimi yukarida; merkezin saat alanlari MQTT tamponuna sigmalidir.
   char epochBuf[24];
   snprintf(epochBuf, sizeof(epochBuf), "%llu", (unsigned long long)receivedEpoch);
   String enriched = body.substring(0, body.length() - 1) +

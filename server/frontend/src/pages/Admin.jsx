@@ -112,7 +112,7 @@ function Control({ live, now }) {
                 </div>
               ) : (
                 <div className="row">
-                  <span className="label">Pencere: {st?.window ? (st.window.deg > 0 ? 'Açık' : 'Kapalı') : '–'}</span>
+                  <span className="label">Pencere: {st?.window ? (st.window.moving ? (st.window.target_deg > st.window.actual_deg ? 'Açılıyor' : 'Kapanıyor') : st.window.deg > 0 ? 'Açık' : 'Kapalı') : '–'}</span>
                   <div className="seg">
                     <button disabled={disabled || !manual} onClick={() => send(dev, 'set_window', { deg: 90 })}>Aç</button>
                     <button disabled={disabled || !manual} onClick={() => send(dev, 'set_window', { deg: 0 })}>Kapat</button>
@@ -191,12 +191,13 @@ function Thresholds({ live }) {
 }
 
 function ThresholdForm({ dev, cfg }) {
-  const [form, setForm] = useState({ warn: '', danger: '', telemetry_s: 2 })
+  const [form, setForm] = useState({ warn: '', danger: '', telemetry_s: 2, hum_warn: 60, hum_close: 52, hum_danger: 80 })
   const [flash, show] = useFlash()
   const ver = cfg?.ver
 
   useEffect(() => {
-    setForm({ warn: cfg?.warn ?? '', danger: cfg?.danger ?? '', telemetry_s: cfg?.telemetry_s ?? 2 })
+    setForm({ warn: cfg?.warn ?? '', danger: cfg?.danger ?? '', telemetry_s: cfg?.telemetry_s ?? 2,
+      hum_warn: cfg?.hum_warn ?? 60, hum_close: cfg?.hum_close ?? 52, hum_danger: cfg?.hum_danger ?? 80 })
   }, [ver]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (e) => {
@@ -205,7 +206,8 @@ function ThresholdForm({ dev, cfg }) {
     try {
       const r = await api(`/api/config/${dev}`, {
         method: 'PUT',
-        body: { warn: num(form.warn), danger: num(form.danger), telemetry_s: Number(form.telemetry_s) },
+        body: { warn: num(form.warn), danger: num(form.danger), telemetry_s: Number(form.telemetry_s),
+          hum_warn: Number(form.hum_warn), hum_close: Number(form.hum_close), hum_danger: Number(form.hum_danger) },
       })
       show(publishedNote(r), r.published ? 'ok' : 'warn')
     } catch (err) {
@@ -232,6 +234,12 @@ function ThresholdForm({ dev, cfg }) {
           <input type="number" min="1" max="60" value={form.telemetry_s}
             onChange={(e) => setForm({ ...form, telemetry_s: e.target.value })} />
         </label>
+        {['hum_close', 'hum_warn', 'hum_danger'].map((field) => (
+          <label key={field}>{({ hum_close: 'Nem kapama %', hum_warn: 'Nem uyarı %', hum_danger: 'Nem tehlike %' })[field]}
+            <input type="number" min="0" max="100" value={form[field]}
+              onChange={(e) => setForm({ ...form, [field]: e.target.value })} />
+          </label>
+        ))}
       </div>
       <div className="row">
         <span className="muted">

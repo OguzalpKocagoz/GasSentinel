@@ -25,8 +25,11 @@ function levelInfo(device, cfg) {
 function actuatorText(dev, st) {
   if (dev === 'paint-01') return st?.fan ? (st.fan.on ? 'Fan açık' : 'Fan kapalı') : 'Fan –'
   if (!st?.window) return 'Pencere –'
+  if (st.window.moving) return st.window.target_deg > st.window.actual_deg ? 'Pencere açılıyor' : 'Pencere kapanıyor'
   return st.window.deg > 0 ? 'Pencere açık' : 'Pencere kapalı'
 }
+
+const duration = (ms) => Number.isFinite(ms) && ms >= 0 ? `${ms} ms` : '—'
 
 /** rooms: hesabın görebildiği odalar (yönetici: ikisi, boyacı/kaynakçı: kendi odası). */
 export default function Dashboard({ live, now, rooms }) {
@@ -58,6 +61,21 @@ export default function Dashboard({ live, now, rooms }) {
           />
         ))}
       </div>
+
+      <section className="card">
+        <h2 className="card-title">Otomatik gecikme ölçümleri</h2>
+        <p className="hint">Son örnek; aktüatör süresi yalnızca yeni bir değişim kaydı geldiğinde görünür ve hangi örnekten kaynaklandığı # ile belirtilir. Ağ tahmini önceki HTTP gidiş dönüş süresinin yarısını kullanır. Pencere süresi servo komutunun bitişidir; mekanik konum sensörü yoktur.</p>
+        <TableWrap><table>
+          <thead><tr><th>Oda</th><th>Örnek</th><th>Örnek → HTTP</th><th>HTTP gidiş dönüş (önceki)</th><th>Aktüatör komutu</th><th>Merkez → sunucu</th><th>Toplam tahmin</th></tr></thead>
+          <tbody>{rooms.map((dev) => {
+            const d = live.devices[dev]?.telemetry?.diag || {}
+            return <tr key={dev}><td>{ROOM_LABEL[dev]}</td><td>{d.sample_seq ?? '—'}</td>
+              <td>{duration(d.sample_to_http_ms)}</td><td>{duration(d.previous_http_rtt_ms)}</td>
+              <td>{duration(d.act_delay_ms)}{d.act_delay_ms != null ? ` (#${d.act_sample_seq})` : ''}</td><td>{duration(d.center_to_server_ms)}</td>
+              <td>{duration(d.estimated_sample_to_server_ms)}</td></tr>
+          })}</tbody>
+        </table></TableWrap>
+      </section>
 
       <div className="grid two">
         <section className="card">
