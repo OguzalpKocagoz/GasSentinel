@@ -46,8 +46,8 @@ int gasDangerAdc = 2500;
 // ZAMANLAMA
 const unsigned long SENSOR_INTERVAL_MS = 3000;
 const unsigned long SEND_INTERVAL_MS   = 5000;
-const unsigned long DOOR_POLL_MS       = 2000;
-const unsigned long WIFI_RETRY_MS      = 15000;
+const unsigned long DOOR_POLL_MS       = 5000;
+const unsigned long WIFI_RETRY_MS      = 30000;
 const unsigned long STATUS_INTERVAL_MS = 10000;
 const unsigned long GAS_WARMUP_MS      = 120000;
 const unsigned long BUZZ_TOGGLE_MS     = 350;
@@ -199,12 +199,11 @@ void updateAlarmOutputs(unsigned long now) {
 void pollPaintDoor() {
   if (manualDoorOverride) return;
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("[KAPI_MERKEZ] WiFi bagli degil");
     return;
   }
 
   WiFiClient client;
-  client.setTimeout(900);
+  client.setTimeout(300);
 
   if (!client.connect(CENTRAL_IP, CENTRAL_PORT)) {
     Serial.println("[KAPI_MERKEZ] 192.168.4.1 baglanti hatasi");
@@ -217,7 +216,7 @@ void pollPaintDoor() {
   client.flush();
 
   unsigned long startWait = millis();
-  while (!client.available() && client.connected() && millis() - startWait < 1500) {
+  while (!client.available() && client.connected() && millis() - startWait < 500) {
     delay(5);
   }
 
@@ -401,14 +400,13 @@ String createPayload(unsigned long now) {
 
 void sendTelemetry(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("[HTTP] Bulgur yok, gonderim atlandi");
     return;
   }
 
   String payload = createPayload(now);
 
   WiFiClient client;
-  client.setTimeout(1500);
+  client.setTimeout(500);
 
   if (!client.connect(CENTRAL_IP, CENTRAL_PORT)) {
     Serial.println("[HTTP] Merkeze baglanilamadi");
@@ -429,7 +427,7 @@ void sendTelemetry(unsigned long now) {
   unsigned long baslangic = millis();
   while (!client.available() &&
          client.connected() &&
-         millis() - baslangic < 2000) {
+         millis() - baslangic < 500) {
     delay(10);
   }
 
