@@ -3,7 +3,8 @@ import { equalTo, limitToLast, onValue, orderByChild, orderByKey, query, ref } f
 import { db } from './firebase.js'
 import { roomsOf } from './api.js'
 
-const SILENCE_MS = 60_000          // merkezden bu kadar süre veri gelmezse çevrim dışı say
+const CENTRAL_SILENCE_MS = 90_000   // kısa merkez bağlantı kesintilerinde anlık çevrim dışı titremesini azaltır
+const ROOM_SILENCE_MS = 120_000      // oda HTTP yanıtında gecikme olursa anlık on-off-on-off göstermeyi önler
 export const PRESENCE_STALE_MS = 8 * 3600_000
 
 const entries = (snap) => {
@@ -79,21 +80,21 @@ export function useLive(role) {
 }
 
 /** Merkez çevrim içi mi: son bağlantı mesajı + son veri zamanı birlikte değerlendirilir.
- *  LWT gelmişse ya da 60 sn'dir veri yoksa çevrim dışı; LWT'den sonra veri gelmeye başladıysa çevrim içi. */
+ *  LWT gelmişse ya da 90 sn'dir veri yoksa çevrim dışı; LWT'den sonra veri gelmeye başladıysa çevrim içi. */
 export function centralOnline(live, now = Date.now()) {
   const c = live.devices?.['central-01']
   if (!c) return false
   const last = c.last_seen_ms || 0
   const link = c.link || {}
-  return now - last < SILENCE_MS && (link.online === true || last > (link.ord || 0))
+  return now - last < CENTRAL_SILENCE_MS && (link.online === true || last > (link.ord || 0))
 }
 
 /** Bir oda için bağlantı zinciri: panel ↔ Firebase, merkez, oda. */
 export function roomLink(live, dev, now = Date.now()) {
   if (!live.connected || !centralOnline(live, now)) return 'unknown'
   const d = live.devices?.[dev]
-  // Firmware oda durumu (status) göndermeyebilir: son 1 dakikada ölçüm geldiyse oda bağlıdır.
-  return now - (d?.last_seen_ms || 0) < SILENCE_MS ? 'online' : 'offline'
+  // Firmware oda durumu (status) göndermeyebilir: son 2 dakikada ölçüm geldiyse oda bağlıdır.
+  return now - (d?.last_seen_ms || 0) < ROOM_SILENCE_MS ? 'online' : 'offline'
 }
 
 /** Odada olduğunu bildirenler (8 saatten eski açık oturumlar sayılmaz). */
