@@ -439,3 +439,13 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
   .history-record-tabs { margin-bottom: 10px; }
   .history .chart-lg { min-height: 260px; }
 }
+
+/* ---------- maruziyet filtreleri ---------- */
+.exposure-toolbar { margin-bottom: 12px; }
+.exposure-toolbar .form-row { align-items: end; }
+.exposure-toolbar .form-row .btn { margin-bottom: 0; }
+.exposure-summary { text-align: left; }
+@media (max-width: 640px) {
+  .exposure-toolbar .form-row label { flex-basis: 100%; }
+  .exposure-toolbar .form-row .btn { width: 100%; }
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bar, Line } from 'react-chartjs-2'
+import { Line } from 'react-chartjs-2'
 import { get, ref } from 'firebase/database'
 import { ACK, ACK_REASON, CAUSE, commandStatus, fmtInside, fmtTime, LEVEL, personName, ROOM_LABEL } from '../api.js'
 import ErrorBoundary from '../ErrorBoundary.jsx'
@@ -54,7 +54,6 @@ export default function History({ rooms, isAdmin, live, now }) {
   const [error, setError] = useState('')
   const [logTab, setLogTab] = useState('measurements')
   const [tick, setTick] = useState(0)
-  const [chartType, setChartType] = useState('line')
   const [personFilter, setPersonFilter] = useState('all')
   const [liveMode, setLiveMode] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -167,6 +166,16 @@ export default function History({ rooms, isAdmin, live, now }) {
     humidityAvg: average(humidityValues),
   }
 
+  useEffect(() => {
+    let cancelled = false
+    data.allReadings(dev).then((result) => {
+      if (!cancelled) setAllRows(result.rows)
+    }).catch(() => {
+      if (!cancelled) setAllRows([])
+    })
+    return () => { cancelled = true }
+  }, [dev, tick, liveMode])
+
   return (
     <div className="history">
       <section className="card history-controls-card">
@@ -200,10 +209,6 @@ export default function History({ rooms, isAdmin, live, now }) {
             >
               {liveMode ? 'Canlı izlemeyi durdur' : 'Canlı izleme'}
             </button>
-            <div className="seg">
-              <button className={chartType === 'line' ? 'on' : ''} onClick={() => setChartType('line')}>Çizgi</button>
-              <button className={chartType === 'bar' ? 'on' : ''} onClick={() => setChartType('bar')}>Sütun</button>
-            </div>
             <button className="btn ghost small" onClick={() => exportRows(rows, dev)}>CSV dışa aktar</button>
           </div>
           <div className="refresh-status" role="status">
@@ -239,7 +244,7 @@ export default function History({ rooms, isAdmin, live, now }) {
         <div className="chart-lg">
           {rows.length === 0 ? (
             <div className="center muted">Bu aralıkta ölçüm yok</div>
-          ) : chartType === 'line' ? (
+          ) : (
             <Line
               data={{ datasets }}
               options={{
@@ -251,20 +256,6 @@ export default function History({ rooms, isAdmin, live, now }) {
                   x: { ...timeScale, min: span.from, max: span.to },
                   y: { position: 'left', beginAtZero: true, title: { display: !narrow, text: 'Gaz (ADC)' } },
                   y1: { position: 'right', grid: { drawOnChartArea: false }, title: { display: !narrow, text: '°C / %' } },
-                },
-              }}
-            />
-          ) : (
-            <Bar
-              data={{ datasets: datasets.filter((dataset) => !dataset.label.includes('eşik')) }}
-              options={{
-                animation: false,
-                maintainAspectRatio: false,
-                interaction: { mode: 'index', intersect: false },
-                plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } },
-                scales: {
-                  x: { ...timeScale, min: span.from, max: span.to },
-                  y: { beginAtZero: true, title: { display: !narrow, text: 'Ölçüm' } },
                 },
               }}
             />
@@ -726,15 +717,61 @@ function LogView({ tab, span, room, personFilter, setPersonFilter, refreshKey })
 }
 
 function ExposureTable({ rows, personFilter, setPersonFilter }) {
+  const [exposureRange, setExposureRange] = useState('all')
+  const [sortBy, setSortBy] = useState('duration')
   const people = [...new Map(rows.map((p) => [p.uid, personName(p)])).entries()]
-  const visible = personFilter === 'all' ? rows : rows.filter((p) => p.uid === personFilter)
-  const gasTwa = visible.length ? visible.reduce((s, p) => s + (p.gas_twa || 0), 0) / visible.filter((p) => p.gas_twa != null).length : null
+  const now = Date.now()
+  const rangeMs = { '1h': 3600000, '24h': 86400000, '7d': 604800000 }[exposureRange]
+  const visible = rows
+    .filter((p) => personFilter === 'all' || p.uid === personFilter)
+    .filter((p) => !rangeMs || (p.in_ts || p.out_ts || 0) >= now - rangeMs)
+    .sort((a, b) => sortBy === 'gas'
+      ? (b.gas_twa || 0) - (a.gas_twa || 0)
+      : sortBy === 'person'
+        ? personName(a).localeCompare(personName(b), 'tr')
+        : (b.duration_ms || 0) - (a.duration_ms || 0))
+
+  const values = visible.map((p) => p.gas_twa).filter((value) => Number.isFinite(value))
+  const gasTwa = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null
   const score = gasTwa == null ? null : Math.min(100, Math.round((gasTwa / 2500) * 100))
+
+  const exportExposure = () => exportTable(visible, 'personel-maruziyet')
+
   return <>
-    <div className="row"><span className="hint">TWA, kişinin içeride kaldığı süredeki ölçümlerin zaman ağırlıklı ortalamasıdır. Skor gaz TWA’sının 2500 ADC tehlike eşiğine oranıdır.</span><select value={personFilter} onChange={(e) => setPersonFilter(e.target.value)}><option value="all">Tüm personel</option>{people.map(([uid, name]) => <option key={uid} value={uid}>{name}</option>)}</select><button className="btn ghost small" onClick={() => exportTable(visible, 'personel-maruziyet')}>CSV dışa aktar</button></div>
-    <div className="grid two"><div className="card"><b>Seçili personel gaz TWA</b><div className="zone-value">{gasTwa == null || !Number.isFinite(gasTwa) ? '–' : Math.round(gasTwa)} <span className="unit">ADC</span></div></div><div className="card"><b>Maruziyet skoru</b><div className="zone-value">{score == null || !Number.isFinite(score) ? '–' : `${score}/100`}</div></div></div>
-    {visible.length > 0 && <div className="chart-lg"><Bar data={{ labels: visible.map((p) => personName(p)), datasets: [{ label: 'Gaz TWA (ADC)', data: visible.map((p) => p.gas_twa), backgroundColor: COLORS.gas }, { label: 'Sıcaklık TWA (°C)', data: visible.map((p) => p.temp_twa), backgroundColor: COLORS.temp }] }} options={{ animation: false, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }} /></div>}
-    <TableWrap><table><thead><tr><th>Personel</th><th>Oda</th><th>Süre</th><th>Gaz TWA</th><th>Gaz tepe</th><th>Sıcaklık TWA</th><th>Sıcaklık tepe</th><th>Nem TWA</th><th>Ölçüm</th></tr></thead><tbody>{visible.map((p) => <tr key={p.id}><td>{personName(p)}</td><td>{ROOM_LABEL[p.room]}</td><td>{fmtInside(p.duration_ms)}</td><td>{p.gas_twa == null ? '–' : Math.round(p.gas_twa)}</td><td>{p.gas_max == null ? '–' : Math.round(p.gas_max)}</td><td>{p.temp_twa == null ? '–' : `${Number(p.temp_twa).toFixed(1)}°C`}</td><td>{p.temp_max == null ? '–' : `${Number(p.temp_max).toFixed(1)}°C`}</td><td>{p.rh_twa == null ? '–' : `${Number(p.rh_twa).toFixed(1)}%`}</td><td>{p.samples}</td></tr>)}</tbody></table></TableWrap>
+    <div className="exposure-toolbar">
+      <div className="form-row">
+        <label>Zaman aralığı
+          <select value={exposureRange} onChange={(event) => setExposureRange(event.target.value)}>
+            <option value="all">Tüm oturumlar</option>
+            <option value="1h">Son 1 saat</option>
+            <option value="24h">Son 24 saat</option>
+            <option value="7d">Son 7 gün</option>
+          </select>
+        </label>
+        <label>Personel
+          <select value={personFilter} onChange={(event) => setPersonFilter(event.target.value)}>
+            <option value="all">Tüm personel</option>
+            {people.map(([uid, name]) => <option key={uid} value={uid}>{name}</option>)}
+          </select>
+        </label>
+        <label>Sıralama
+          <select value={sortBy} onChange={(event) => setSortBy(event.target.value)}>
+            <option value="duration">İçeride kalma süresi</option>
+            <option value="gas">Gaz TWA</option>
+            <option value="person">Personel adı</option>
+          </select>
+        </label>
+        <button className="btn ghost small" onClick={exportExposure} disabled={!visible.length}>CSV dışa aktar</button>
+      </div>
+    </div>
+    <div className="grid two">
+      <div className="card exposure-summary"><b>Seçili personel gaz TWA</b><div className="zone-value">{gasTwa == null || !Number.isFinite(gasTwa) ? '—' : Math.round(gasTwa)} <span className="unit">ADC</span></div></div>
+      <div className="card exposure-summary"><b>Maruziyet skoru</b><div className="zone-value">{score == null || !Number.isFinite(score) ? '—' : `${score}/100`}</div></div>
+    </div>
+    <p className="hint">TWA, kişinin seçili oturumlarda kaldığı süreyle ağırlıklı gaz ortalamasıdır. Maruziyet skoru TWA’nın 2500 ADC tehlike eşiğine oranıdır.</p>
+    {!visible.length
+      ? <div className="muted pad">Seçili filtrelere uygun maruziyet kaydı yok.</div>
+      : <TableWrap><table><thead><tr><th>Personel</th><th>Oda</th><th>Süre</th><th>Gaz TWA</th><th>Gaz tepe</th><th>Sıcaklık TWA</th><th>Sıcaklık tepe</th><th>Nem TWA</th><th>Ölçüm</th></tr></thead><tbody>{visible.map((p) => <tr key={p.id}><td>{personName(p)}</td><td>{ROOM_LABEL[p.room]}</td><td>{fmtInside(p.duration_ms)}</td><td>{p.gas_twa == null ? '—' : Math.round(p.gas_twa)}</td><td>{p.gas_max == null ? '—' : Math.round(p.gas_max)}</td><td>{p.temp_twa == null ? '—' : `${Number(p.temp_twa).toFixed(1)}°C`}</td><td>{p.temp_max == null ? '—' : `${Number(p.temp_max).toFixed(1)}°C`}</td><td>{p.rh_twa == null ? '—' : `${Number(p.rh_twa).toFixed(1)}%`}</td><td>{p.samples}</td></tr>)}</tbody></table></TableWrap>}
   </>
 }
 
