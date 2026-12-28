@@ -53,7 +53,7 @@ const uint32_t RECONNECT_WINDOW_MS = 10000;
 const uint32_t BUZZ_TOGGLE_MS      = 350;
 const uint32_t WARN_BEEP_MS        = 300;
 const uint32_t WARN_GAP_MS         = 300;
-const uint32_t WARN_CYCLE_MS       = 3000;
+const uint32_t WARN_CYCLE_MS       = 10000;
 const uint32_t BUZZ_FREQ_HZ        = 2000;
 
 DHT dht(PIN_DHT, DHT_TYPE);
@@ -339,7 +339,7 @@ void setBuzzerOutput(bool on) {
 }
 
 bool isThreeBeepPattern(unsigned long now) {
-  uint32_t phase = (now - alarmStartedMs) % (3 * (WARN_BEEP_MS + WARN_GAP_MS));
+  uint32_t phase = (now - alarmStartedMs) % WARN_CYCLE_MS;
   return phase < WARN_BEEP_MS ||
          (phase >= WARN_BEEP_MS + WARN_GAP_MS && phase < 2 * WARN_BEEP_MS + WARN_GAP_MS) ||
          (phase >= 2 * (WARN_BEEP_MS + WARN_GAP_MS) && phase < 2 * (WARN_BEEP_MS + WARN_GAP_MS) + WARN_BEEP_MS);

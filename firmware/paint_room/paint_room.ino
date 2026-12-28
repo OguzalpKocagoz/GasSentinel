@@ -51,7 +51,7 @@ const unsigned long GAS_WARMUP_MS      = 120000;
 const unsigned long BUZZ_TOGGLE_MS     = 350;
 const unsigned long WARN_BEEP_MS       = 300;
 const unsigned long WARN_GAP_MS        = 300;
-const unsigned long WARN_CYCLE_MS      = 3000;
+const unsigned long WARN_CYCLE_MS      = 10000;
 const unsigned long MANUAL_TIMEOUT_MS  = 600000;
 const unsigned int  BUZZ_FREQ_HZ       = 2000;
 
@@ -153,7 +153,7 @@ void setBuzzerTone(bool ac) {
 }
 
 bool isThreeBeepPattern(unsigned long now) {
-  uint32_t phase = (now - alarmStartedMs) % (3 * (WARN_BEEP_MS + WARN_GAP_MS));
+  uint32_t phase = (now - alarmStartedMs) % WARN_CYCLE_MS;
   return phase < WARN_BEEP_MS ||
          (phase >= WARN_BEEP_MS + WARN_GAP_MS && phase < 2 * WARN_BEEP_MS + WARN_GAP_MS) ||
          (phase >= 2 * (WARN_BEEP_MS + WARN_GAP_MS) && phase < 2 * (WARN_BEEP_MS + WARN_GAP_MS) + WARN_BEEP_MS);
