@@ -22,15 +22,33 @@ export async function readings(dev, from, to) {
     return { resolution: 'raw', rows: list(snap) }
   }
   const snap = await get(query(ref(db, `readings_1min/${dev}`), orderByKey(), startAt(key(from)), endAt(key(to))))
-  return {
-    resolution: '1min',
-    rows: list(snap).map((r) => ({
+  const baseRows = list(snap)
+  let events = []
+  try {
+    const eventSnap = await get(query(ref(db, 'actuator_log'), orderByChild('ts'), limitToLast(1000)))
+    events = list(eventSnap).filter((event) => event.dev === dev)
+      .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+  } catch (_) {
+    events = []
+  }
+  const rows = baseRows.map((r) => {
+    let actuatorOn = typeof r.actuator_on === 'boolean' ? r.actuator_on : null
+    if (actuatorOn == null) {
+      let last = null
+      for (const event of events) {
+        if ((event.ts || 0) <= (r.ts || 0)) last = event
+        else break
+      }
+      if (last) actuatorOn = dev === 'paint-01' ? !!last.value : Number(last.value) > 0
+    }
+    return {
       ts: r.ts, filt: avg(r, 'filt'), max_filt: r.max_filt ?? null, raw: avg(r, 'raw'),
       temp_c: avg(r, 'temp_c'), rh: avg(r, 'rh'),
       level: r.level ?? null,
-      diag: typeof r.actuator_on === 'boolean' ? { actuator_on: r.actuator_on } : null,
-    })),
-  }
+      diag: typeof actuatorOn === 'boolean' ? { actuator_on: actuatorOn } : null,
+    }
+  })
+  return { resolution: '1min', rows }
 }
 
 /** room verilirse (personel) yalnızca o odanın son 1000 kaydı istenir; kurallar başka sorguya izin vermez. */
