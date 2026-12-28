@@ -51,6 +51,6 @@ Eski parolalar GitHub geçmişinde göründüğü için değiştirilmelidir.
 - Komut yanıtında `center_rx_ms`, varsa `center_rx_epoch_ms`, `room_http_rtt_ms` ve `room_apply_ms` vardır. Sunucu `commands/{id}` altında komut oluşturma→merkeze ulaşma, oda HTTP gidiş dönüşü, merkez→yanıt ve toplam süreyi otomatik tutar. Saat eşzamanı yoksa ilk/son aşama boş görünür. `room_apply_ms` oda kartının uptime değeridir; başka cihazın saatiyle çıkarılmaz.
 - Merkezi yerel ağdan `GET http://192.168.4.1/metrics` ile son örnek numaraları, merkeze varış uptime değerleri ve çevrimdışı kuyruk boyutu görülebilir. Sunucuda `diagnostics/telemetry/{oda}` en son iletim ölçümünü tutar; `readings/{oda}` ise her örneğin `diag` alanını saklar.
 
-Boya odası Pico W'dir; merkez AP kapalıyken sensör ve buzzer/LED döngüsü bağımsız devam eder. Wi-Fi 30 saniye aralıkla yeniden denenir, kapı isteği 5 saniyede bir yapılır ve merkez HTTP bağlantı beklemeleri en fazla 500 ms ile sınırlandırılır. Bağlantı yokken tekrar tekrar "gönderim atlandı" yazılmaz.
+Boya odası Pico W'dir; merkez AP kapalıyken sensör ve buzzer/LED döngüsü bağımsız devam eder. Wi-Fi 10 saniye aralıkla non-blocking yeniden denenir, kapı isteği 5 saniyede bir yapılır ve merkez HTTP bağlantı beklemeleri en fazla 500 ms ile sınırlandırılır. Bağlantı yokken tekrar tekrar "gönderim atlandı" yazılmaz.
 
 Bu ölçümler sahada denendiğinde rapordaki sonuç tablosuna gerçek dağılım (ortanca, p95, kayıp sayısı) yazılmalıdır; yazılım eklenmesi tek başına bir başarı ölçümü değildir. Gaz değerleri sensör kalibrasyonu yapılmadan ppm değildir.

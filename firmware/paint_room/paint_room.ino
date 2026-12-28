@@ -47,7 +47,7 @@ int gasDangerAdc = 2500;
 const unsigned long SENSOR_INTERVAL_MS = 3000;
 const unsigned long SEND_INTERVAL_MS   = 5000;
 const unsigned long DOOR_POLL_MS       = 5000;
-const unsigned long WIFI_RETRY_MS      = 30000;
+const unsigned long WIFI_RETRY_MS      = 10000;
 const unsigned long STATUS_INTERVAL_MS = 10000;
 const unsigned long GAS_WARMUP_MS      = 120000;
 const unsigned long BUZZ_TOGGLE_MS     = 350;
@@ -308,10 +308,8 @@ void readSensors() {
     setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
   }
 
-  Serial.printf(
-    "[BOYA-SENSOR] Gaz=%.2f%% ADC=%d Sicaklik=%.2f Nem=%.2f\n",
-    gasPercent, gasADC, sicaklik, nem
-  );
+  Serial.printf("[SENSOR] Gaz=%.2f%% Sicaklik=%.2f Nem=%.2f (t=%lu)\n",
+                gasPercent, sicaklik, nem, (unsigned long)millis());
   Serial.printf(
     "[BOYA-ALARM] Gaz=%d Hum=%d Iceride=%d LED=%d BUZZ=%d FAN=%s AUTO=%d\n",
     gasAlarm, humAlarm, paintDoorOpen,
@@ -328,7 +326,8 @@ void ensureWiFi(unsigned long now) {
   if (WiFi.status() == WL_CONNECTED) {
     if (!wifiBagliydi) {
       wifiBagliydi = true;
-      Serial.printf("[BOYA-WIFI] Bulgur BAGLANDI IP=%s\n", WiFi.localIP().toString().c_str());
+      Serial.println("[BOYA-WIFI] Bulgur agina baglandi (L2)");
+      Serial.printf("[BOYA-WIFI] IP alindi: %s\n", WiFi.localIP().toString().c_str());
     }
     return;
   }
@@ -341,7 +340,7 @@ void ensureWiFi(unsigned long now) {
   if (lastWifiAttempt == 0 || now - lastWifiAttempt >= WIFI_RETRY_MS) {
     lastWifiAttempt = now;
     Serial.printf("[BOYA-WIFI] '%s' agina baglaniliyor...\n", AP_SSID);
-    WiFi.begin(AP_SSID, AP_PASS);
+    WiFi.beginNoBlock(AP_SSID, AP_PASS);
   }
 }
 
@@ -679,7 +678,7 @@ void setup() {
 
   Serial.println("[BOYA-ODASI] Hazir (FAN=15, BUZZER=17, LED=18, GAS=27, DHT=26)");
 
-  WiFi.begin(AP_SSID, AP_PASS);
+  WiFi.beginNoBlock(AP_SSID, AP_PASS);
   lastWifiAttempt = millis();
   commandServer.on("/command", HTTP_POST, handleRemoteCommand);
   commandServer.on("/config", HTTP_POST, handleRemoteConfig);
