@@ -13,6 +13,7 @@
 #include <SPI.h>
 #include <MFRC522.h>
 #include <ESP32Servo.h>
+#include <ArduinoJson.h>
 #include <time.h>
 #include <sys/time.h>
 #include "door_types.h"
@@ -80,6 +81,7 @@ const uint32_t UPLINK_CONNECT_TIMEOUT_MS = 12000;
 const uint8_t  OFFLINE_AP_CHANNEL = 6;
 const uint32_t MQTT_RETRY_MS      = 10000;
 const uint32_t QUEUE_FLUSH_MS     = 1000;
+const uint32_t CENTRAL_STATE_MS   = 15000;
 const size_t   QUEUE_LIMIT_BYTES  = 65536;
 const size_t   MAX_OCCUPANTS      = 32;
 
@@ -93,6 +95,7 @@ Servo weldServo;
 const char* QUEUE_FILE = "/queue.jsonl";
 
 unsigned long lastWifiAttempt = 0, lastMqttAttempt = 0, lastFlush = 0;
+unsigned long lastCentralState = 0;
 unsigned long uplinkAttemptStarted = 0;
 bool waitingForUplink = false;
 bool offlineMode = true;
@@ -105,6 +108,10 @@ int centralConfigVer = 0;
 String cardsConfig = "";
 uint64_t commandRxEpoch = 0;
 String centralBootId = "";
+uint32_t centralEventSeq = 0;
+uint32_t droppedTelemetry = 0;
+uint32_t droppedState = 0;
+uint32_t lostEvents = 0;
 
 // ISR yalnizca olayi isaretler; RFID, HTTP ve servo islemleri loop'ta yapilir.
 volatile bool paintEdge = false, weldEdge = false;
@@ -131,6 +138,9 @@ uint64_t epochMs() {
 }
 uint32_t lastPaintRx = 0, lastWeldRx = 0;
 uint32_t lastPaintSeq = 0, lastWeldSeq = 0;
+String paintLevel = "", weldLevel = "";
+String pendingPaintTelemetry, pendingWeldTelemetry;
+String pendingPaintState, pendingWeldState;
 
 DoorController paintDoor{paintServo, "paint-01", PAINT_CLOSED_DEG, PAINT_OPEN_DEG, PAINT_CLOSED_DEG};
 DoorController weldDoor{weldServo,  "weld-01", WELD_CLOSED_DEG, WELD_OPEN_DEG, WELD_CLOSED_DEG};
@@ -311,6 +321,40 @@ void ensureUplink(unsigned long now) {
 }
 
 // --- MQTT OLAY KUYRUGU ---
+bool replaceQueueFile() {
+  const char* backup = "/queue.old";
+  LittleFS.remove(backup);
+  if (!LittleFS.rename(QUEUE_FILE, backup)) return false;
+  if (!LittleFS.rename("/queue.tmp", QUEUE_FILE)) {
+    LittleFS.rename(backup, QUEUE_FILE);
+    return false;
+  }
+  LittleFS.remove(backup);
+  return true;
+}
+
+void discardQueuedSamples() {
+  if (!LittleFS.exists(QUEUE_FILE)) return;
+  File input = LittleFS.open(QUEUE_FILE, FILE_READ);
+  File output = LittleFS.open("/queue.tmp", FILE_WRITE);
+  if (!input || !output) {
+    if (input) input.close();
+    if (output) output.close();
+    return;
+  }
+  bool copied = true;
+  while (input.available()) {
+    String line = input.readStringUntil('\n');
+    const int separator = line.indexOf('|');
+    String topic = separator > 0 ? line.substring(0, separator) : "";
+    if (topic.endsWith("/telemetry")) { ++droppedTelemetry; continue; }
+    if (topic.endsWith("/state")) { ++droppedState; continue; }
+    if (line.length() && !output.println(line)) copied = false;
+  }
+  input.close(); output.close();
+  if (!copied || !replaceQueueFile()) Serial.println("[KUYRUK] Temizleme basarisiz; eski kuyruk korundu");
+}
+
 bool queueEvent(const String& topic, const String& payload) {
   if (!LittleFS.exists(QUEUE_FILE)) {
     File init = LittleFS.open(QUEUE_FILE, FILE_WRITE);
@@ -327,12 +371,54 @@ bool queueEvent(const String& topic, const String& payload) {
 }
 
 bool sendEvent(const String& topic, const String& payload) {
+  const bool telemetry = topic.endsWith("/telemetry");
+  const bool state = topic.endsWith("/state");
+  if (telemetry || state) {
+    // Sik gelen anlik veriler flash kuyruğunu doldurup RFID/alarm olaylarini engellemez.
+    if (mqtt.connected() && mqtt.publish(topic.c_str(), payload.c_str(), state)) return true;
+    if (telemetry) ++droppedTelemetry;
+    else ++droppedState;
+    return true;
+  }
   if (mqtt.connected() && mqtt.publish(topic.c_str(), payload.c_str(), false)) {
     Serial.printf("[MQTT] Gitti %s\n", topic.c_str()); return true;
   }
   bool ok = queueEvent(topic, payload);
+  if (!ok) ++lostEvents;
   Serial.printf("[OFFLINE] %s\n", ok ? "Kaydedildi" : "Kayit basarisiz");
   return ok;
+}
+
+void publishPendingSample(const char* topic, String& pending, bool telemetry) {
+  if (pending.isEmpty()) return;
+  if (!mqtt.connected()) {
+    if (telemetry) ++droppedTelemetry;
+    else ++droppedState;
+    pending = "";
+    return;
+  }
+  String wire = pending;
+  if (telemetry) {
+    const uint64_t txEpoch = epochMs();
+    char txEpochBuf[24];
+    snprintf(txEpochBuf, sizeof(txEpochBuf), "%llu", (unsigned long long)txEpoch);
+    wire.remove(wire.length() - 1);
+    wire += ",\"center_tx_ms\":" + String(millis()) +
+      ",\"center_tx_epoch_ms\":" + (txEpoch ? String(txEpochBuf) : String("null")) +
+      ",\"center_tx_boot\":\"" + centralBootId + "\"}";
+  }
+  if (!mqtt.publish(topic, wire.c_str(), !telemetry)) {
+    if (telemetry) ++droppedTelemetry;
+    else ++droppedState;
+  }
+  pending = "";
+}
+
+void publishPendingSamples() {
+  publishPendingSample("fab/v1/paint-01/telemetry", pendingPaintTelemetry, true);
+  publishPendingSample("fab/v1/weld-01/telemetry", pendingWeldTelemetry, true);
+  publishPendingSample("fab/v1/paint-01/state", pendingPaintState, false);
+  publishPendingSample("fab/v1/weld-01/state", pendingWeldState, false);
 }
 
 void flushQueue() {
@@ -342,46 +428,40 @@ void flushQueue() {
   File output = LittleFS.open("/queue.tmp", FILE_WRITE);
   if (!output) { input.close(); return; }
   bool failed = false;
+  bool copied = true;
   int processed = 0;
   while (input.available()) {
     String line = input.readStringUntil('\n'); line.trim();
     if (line.isEmpty()) continue;
     int pos = line.indexOf('|');
     if (pos <= 0) continue;
+    String topic = line.substring(0, pos);
+    if (topic.endsWith("/telemetry") || topic.endsWith("/state")) {
+      // Eski firmware'in kuyrukta biraktigi anlik verileri de temizle.
+      if (topic.endsWith("/telemetry")) ++droppedTelemetry;
+      else ++droppedState;
+      continue;
+    }
     if (!failed && processed < 25) {
-      String topic = line.substring(0, pos), payload = line.substring(pos + 1);
-      const bool telemetry = topic.endsWith("/telemetry");
-      String wire = payload;
-      if (telemetry && payload.endsWith("}")) {
-        uint64_t txEpoch = epochMs();
-        char epochBuf[24];
-        snprintf(epochBuf, sizeof(epochBuf), "%llu", (unsigned long long)txEpoch);
-        wire = payload.substring(0, payload.length() - 1) +
-          ",\"center_tx_ms\":" + String(millis()) +
-          ",\"center_tx_epoch_ms\":" + (txEpoch ? String(epochBuf) : String("null")) +
-          ",\"center_tx_boot\":\"" + centralBootId + "\"}";
-      }
+      String payload = line.substring(pos + 1);
+      JsonDocument doc;
+      if (!deserializeJson(doc, payload) && topic.endsWith("/event")) doc["replay"] = true;
+      String wire;
+      if (doc.is<JsonObject>()) serializeJson(doc, wire);
+      else wire = payload;
       if (mqtt.publish(topic.c_str(), wire.c_str(), false)) {
         ++processed; mqtt.loop(); continue;
       }
       failed = true;
     }
-    output.println(line);
+    if (!output.println(line)) copied = false;
   }
   input.close(); output.close();
-  LittleFS.remove(QUEUE_FILE);
-  LittleFS.rename("/queue.tmp", QUEUE_FILE);
+  if (!copied || !replaceQueueFile()) Serial.println("[KUYRUK] Yazma basarisiz; eski kuyruk korundu");
   if (processed) Serial.printf("[KUYRUK] %d kayit gonderildi\n", processed);
 }
 
 // --- KOMUT VE AYAR ILETISIMI ---
-String jsonStringField(const String& json, const char* key) {
-  String token = "\"" + String(key) + "\"";
-  int p = json.indexOf(token), colon = p < 0 ? -1 : json.indexOf(':', p + token.length());
-  int q1 = colon < 0 ? -1 : json.indexOf('"', colon + 1), q2 = q1 < 0 ? -1 : json.indexOf('"', q1 + 1);
-  return (q1 >= 0 && q2 > q1) ? json.substring(q1 + 1, q2) : "";
-}
-
 void publishCommandAck(const String& dev, const String& id, const char* status, const char* reason = nullptr,
                        uint32_t roomRttMs = 0, uint32_t centerRxMs = 0, uint32_t roomApplyMs = 0) {
   String ack = "{\"v\":1,\"dev\":\"" + dev + "\",\"id\":\"" + id +
@@ -400,13 +480,73 @@ void publishCommandAck(const String& dev, const String& id, const char* status, 
 }
 
 void publishCentralState() {
+  lastCentralState = millis();
+  size_t buffered = 0;
+  File queue = LittleFS.open(QUEUE_FILE, FILE_READ);
+  if (queue) { buffered = queue.size(); queue.close(); }
   String state = "{\"v\":1,\"dev\":\"central-01\",\"cfg_ver\":" + String(centralConfigVer) +
-                 ",\"buffered\":0,\"dropped\":0}";
+                 ",\"buffered\":" + String(buffered) +
+                 ",\"dropped\":" + String(lostEvents) +
+                 ",\"dropped_telemetry\":" + String(droppedTelemetry) +
+                 ",\"dropped_state\":" + String(droppedState) + "}";
   sendEvent("fab/v1/central-01/state", state);
 }
 
-bool cardKnown(const String& uid) {
-  return cardsConfig.length() > 0 && cardsConfig.indexOf("\"uid\":\"" + uid + "\"") >= 0;
+enum CardAccess { CARD_UNKNOWN, CARD_DENIED, CARD_ALLOWED };
+
+CardAccess cardAccess(const String& uid, const char* room) {
+  JsonDocument doc;
+  if (deserializeJson(doc, cardsConfig)) return CARD_UNKNOWN;
+  JsonArrayConst cards = doc["cards"].as<JsonArrayConst>();
+  for (JsonObjectConst card : cards) {
+    const char* cardUid = card["uid"].as<const char*>();
+    if (!cardUid || uid != cardUid) continue;
+    for (JsonVariantConst allowed : card["rooms"].as<JsonArrayConst>()) {
+      const char* allowedRoom = allowed.as<const char*>();
+      if (allowedRoom && strcmp(allowedRoom, room) == 0) return CARD_ALLOWED;
+    }
+    return CARD_DENIED;
+  }
+  return CARD_UNKNOWN;
+}
+
+const char* accessRoomStatus(const char* room) {
+  const IPAddress& ip = strcmp(room, "paint-01") == 0 ? paintNodeIp : weldNodeIp;
+  if (ip == IPAddress()) return "room_offline";
+  HTTPClient http;
+  http.setConnectTimeout(700);
+  http.setTimeout(2000);
+  if (!http.begin("http://" + ip.toString() + "/access-state")) return "room_offline";
+  const int code = http.GET();
+  const String body = code == 200 ? http.getString() : "";
+  http.end();
+  if (code != 200) return "room_offline";
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonObject>()) return "room_offline";
+  const char* reportedRoom = doc["room"].as<const char*>();
+  const char* level = doc["level"].as<const char*>();
+  if (!reportedRoom || strcmp(reportedRoom, room) != 0 || !level) return "room_offline";
+  return strcmp(level, "normal") == 0 || strcmp(level, "warn") == 0 ? nullptr : "room_alarm";
+}
+
+void publishAccess(const String& uid, const char* room, const char* direction,
+                   bool granted, const char* reason) {
+  JsonDocument doc;
+  doc["v"] = 1;
+  doc["dev"] = "central-01";
+  doc["boot"] = centralBootId;
+  doc["seq"] = ++centralEventSeq;
+  doc["up_ms"] = millis();
+  doc["type"] = "access";
+  doc["uid"] = uid;
+  doc["room"] = room;
+  if (direction) doc["dir"] = direction;
+  else doc["dir"] = nullptr;
+  doc["granted"] = granted;
+  doc["reason"] = reason;
+  String payload;
+  serializeJson(doc, payload);
+  sendEvent("fab/v1/central-01/event", payload);
 }
 
 bool postRoomRequest(const IPAddress& ip, const char* path, const String& body, String& response) {
@@ -432,14 +572,23 @@ void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
   bool isCommand = topic.endsWith("/cmd");
   bool isConfig = topic.endsWith("/config");
   if (!isCommand && !isConfig) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonObject>()) {
+    Serial.println("[MQTT] Gecersiz JSON");
+    return;
+  }
 
   int suffixLen = isCommand ? 4 : 7;
   String dev = topic.substring(String("fab/v1/").length(), topic.length() - suffixLen);
   if (isConfig) {
     if (dev == "central-01") {
-      int p = body.indexOf("\"ver\"");
-      int colon = p < 0 ? -1 : body.indexOf(':', p);
-      if (colon >= 0) centralConfigVer = body.substring(colon + 1).toInt();
+      const int ver = doc["ver"] | 0;
+      if (ver <= 0 || !doc["cards"].is<JsonArray>()) {
+        Serial.println("[CONFIG] Gecersiz kart listesi");
+        return;
+      }
+      if (ver <= centralConfigVer) return;
+      centralConfigVer = ver;
       cardsConfig = body;
       File cfg = LittleFS.open("/cards.json", FILE_WRITE);
       if (cfg) { cfg.print(body); cfg.close(); }
@@ -453,16 +602,24 @@ void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
     return;
   }
 
-  String id = jsonStringField(body, "id");
-  String cmd = jsonStringField(body, "cmd");
+  const char* idField = doc["id"].as<const char*>();
+  const char* cmdField = doc["cmd"].as<const char*>();
+  String id = idField ? idField : "";
+  String cmd = cmdField ? cmdField : "";
   if (id.isEmpty() || cmd.isEmpty()) return;
+  const uint64_t expiry = doc["exp_ms"].as<uint64_t>();
+  if (!expiry) { publishCommandAck(dev, id, "rejected", "bad_args"); return; }
+  if (!commandRxEpoch) { publishCommandAck(dev, id, "rejected", "no_clock"); return; }
+  if (commandRxEpoch >= expiry) { publishCommandAck(dev, id, "expired"); return; }
 
   if (dev == "central-01" && cmd == "resync") {
+    publishCentralState();
     publishCommandAck(dev, id, "ok");
     return;
   }
   if (dev == "central-01" && cmd == "open_door") {
-    String room = jsonStringField(body, "room");
+    const char* roomField = doc["args"]["room"].as<const char*>();
+    String room = roomField ? roomField : "";
     if (room == "paint-01") triggerDoorOpen(paintDoor, millis());
     else if (room == "weld-01") triggerDoorOpen(weldDoor, millis());
     else { publishCommandAck(dev, id, "rejected", "bad_args"); return; }
@@ -484,12 +641,17 @@ void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
     publishCommandAck(dev, id, "rejected", "room_offline", millis() - txStart, commandRxMs);
     return;
   }
-  String status = jsonStringField(roomReply, "status");
-  String reason = jsonStringField(roomReply, "reason");
+  JsonDocument reply;
+  if (deserializeJson(reply, roomReply) || !reply.is<JsonObject>()) {
+    publishCommandAck(dev, id, "rejected", "bad_args", millis() - txStart, commandRxMs);
+    return;
+  }
+  const char* statusField = reply["status"].as<const char*>();
+  const char* reasonField = reply["reason"].as<const char*>();
+  String status = statusField ? statusField : "rejected";
   if (status != "ok" && status != "rejected" && status != "expired") status = "rejected";
-  const int applyPos = roomReply.indexOf("\"room_apply_ms\"");
-  const uint32_t roomApply = applyPos < 0 ? 0 : (uint32_t)roomReply.substring(roomReply.indexOf(':', applyPos) + 1).toInt();
-  publishCommandAck(dev, id, status.c_str(), reason.isEmpty() ? nullptr : reason.c_str(),
+  const uint32_t roomApply = reply["room_apply_ms"] | 0U;
+  publishCommandAck(dev, id, status.c_str(), reasonField,
                     millis() - txStart, commandRxMs, roomApply);
 }
 
@@ -506,6 +668,7 @@ void ensureMqtt(unsigned long now) {
       "{\"v\":1,\"dev\":\"central-01\",\"online\":true}", true);
     mqtt.subscribe("fab/v1/+/cmd");
     mqtt.subscribe("fab/v1/+/config");
+    publishCentralState();
     Serial.println("[MQTT] Baglandi");
   } else Serial.printf("[MQTT] rc=%d\n", mqtt.state());
 }
@@ -520,7 +683,7 @@ String readUid() {
   uid.toUpperCase(); return uid;
 }
 
-void handleButton(uint8_t doorNum, DoorController& targetDoor, unsigned long now) {
+void handleButton(DoorController& targetDoor, unsigned long now) {
   if (cardUid.isEmpty() || now > deadline) {
     Serial.println("[RFID] Once kart okutun");
     return;
@@ -530,100 +693,141 @@ void handleButton(uint8_t doorNum, DoorController& targetDoor, unsigned long now
   cardUid = "";
   deadline = 0;
 
-  if (!cardKnown(activeUid)) {
-    Serial.printf("[RFID] Taninmayan kart: %s\n", activeUid.c_str());
-    sendEvent("fab/v1/central-01/event", "{\"v\":1,\"dev\":\"central-01\",\"type\":\"access\",\"uid\":\"" + activeUid + "\",\"room\":\"" + String(targetDoor.name) + "\",\"dir\":null,\"granted\":false,\"reason\":\"unknown_card\"}");
-    return;
-  }
-
   int occIdx = findOccupantIndex(activeUid);
-  const char* action = "enter";
-
   if (occIdx >= 0) {
     if (occupants[occIdx].currentRoom == targetDoor.name) {
-      action = "exit";
       occupants[occIdx].active = false;
       occupants[occIdx].uid = "";
       occupants[occIdx].currentRoom = "";
       Serial.printf("[ODA] Kart %s %s odasindan cikti\n", activeUid.c_str(), targetDoor.name);
+      triggerDoorOpen(targetDoor, now);
+      publishAccess(activeUid, targetDoor.name, "out", true, "ok");
+      return;
     } else {
       Serial.printf("[KILIT] Kart %s su an '%s' odasinda! Disari cikmadan '%s' acilamaz.\n",
         activeUid.c_str(), occupants[occIdx].currentRoom.c_str(), targetDoor.name);
+      publishAccess(activeUid, targetDoor.name, "in", false, "no_permission");
       return;
     }
-  } else {
-    int slot = findFreeOccupantSlot();
-    if (slot < 0) {
-      Serial.println("[ODA] Kapasite dolu, yeni giris kaydedilemedi");
-      return;
-    }
-    occupants[slot].active = true;
-    occupants[slot].uid = activeUid;
-    occupants[slot].currentRoom = targetDoor.name;
-    Serial.printf("[ODA] Kart %s '%s' odasina girdi\n", activeUid.c_str(), targetDoor.name);
   }
 
-  triggerDoorOpen(targetDoor, now);
+  CardAccess access = cardAccess(activeUid, targetDoor.name);
+  const char* roomReason = access == CARD_ALLOWED ? accessRoomStatus(targetDoor.name) : nullptr;
+  const char* reason = access == CARD_UNKNOWN ? "unknown_card" :
+                       access == CARD_DENIED ? "no_permission" :
+                       roomReason;
+  if (reason) {
+    Serial.printf("[RFID] Giris reddedildi: %s (%s)\n", reason, targetDoor.name);
+    publishAccess(activeUid, targetDoor.name, "in", false, reason);
+    return;
+  }
 
-  String msg = "{\"v\":1,\"dev\":\"central-01\",\"uid\":\"" + activeUid +
-    "\",\"door\":" + String(doorNum) +
-    ",\"room\":\"" + String(targetDoor.name) +
-    "\",\"action\":\"" + String(action) +
-    "\",\"ms\":" + String(now) + "}";
-  sendEvent("fab/v1/central-01/door", msg);
+  int slot = findFreeOccupantSlot();
+  if (slot < 0) {
+    Serial.println("[ODA] Kapasite dolu, yeni giris kaydedilemedi");
+    publishAccess(activeUid, targetDoor.name, "in", false, "capacity_full");
+    return;
+  }
+  occupants[slot].active = true;
+  occupants[slot].uid = activeUid;
+  occupants[slot].currentRoom = targetDoor.name;
+  Serial.printf("[ODA] Kart %s '%s' odasina girdi\n", activeUid.c_str(), targetDoor.name);
+  triggerDoorOpen(targetDoor, now);
+  publishAccess(activeUid, targetDoor.name, "in", true, "ok");
 }
 
 // --- ODA HTTP ILETISIMI ---
-String extractRoom(const String& body) {
-  int idx = body.indexOf("\"room\"");
-  if (idx < 0) return "";
-  int colon = body.indexOf(':', idx), q1 = body.indexOf('"', colon + 1), q2 = body.indexOf('"', q1 + 1);
-  if (colon < 0 || q1 < 0 || q2 < 0) return "";
-  return body.substring(q1 + 1, q2);
+String roomFromJson(JsonDocument& doc) {
+  const char* room = doc["room"].as<const char*>();
+  if (!room) return "";
+  if (strcmp(room, "welding-01") == 0) return "weld-01";
+  return String(room);
+}
+
+void publishAlarmChange(const String& room, const String& before, const String& after) {
+  JsonDocument event;
+  event["v"] = 1;
+  event["dev"] = room;
+  event["via"] = "central-01";
+  event["boot"] = centralBootId;
+  event["seq"] = ++centralEventSeq;
+  event["up_ms"] = millis();
+  event["type"] = "alarm";
+  event["from"] = before;
+  event["to"] = after;
+  String payload;
+  serializeJson(event, payload);
+  sendEvent("fab/v1/" + room + "/event", payload);
+}
+
+void recordRoomState(const String& room, JsonDocument& doc) {
+  const char* level = doc["level"].as<const char*>();
+  // Bilinmeyen seviye, giris karari icin guvenli taraf olan alarm sayilir.
+  const String current = level ? String(level) : String("unknown");
+  const bool danger = current != "normal" && current != "warn";
+  String& previous = room == "paint-01" ? paintLevel : weldLevel;
+  if (previous != current) {
+    if (!previous.isEmpty() || danger) {
+      publishAlarmChange(room, previous.isEmpty() ? "unknown" : previous, current);
+    }
+    previous = current;
+  }
 }
 
 void handleTelemetry() {
   const uint32_t received = millis();
   const uint64_t receivedEpoch = epochMs();
   String body = server.arg("plain");
-  if (body.length() < 2 || body.length() > 700 || body[0] != '{' || body[body.length() - 1] != '}') {
+  if (body.length() < 2 || body.length() > 700) {
     server.send(400, "text/plain", "Gecersiz JSON boyutu/formati"); return;
   }
-  String room = extractRoom(body);
-  if (room != "paint-01" && room != "weld-01" && room != "welding-01") {
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonObject>()) {
+    server.send(400, "text/plain", "Gecersiz JSON"); return;
+  }
+  String room = roomFromJson(doc);
+  if (room != "paint-01" && room != "weld-01") {
     server.send(400, "text/plain", "Gecersiz room"); return;
   }
-  if (room == "welding-01") room = "weld-01";
   // Oda uptime degeri farkli saat alanindadir; merkezi gecikme hesabi icin cikarmayin.
-  const int seqAt = body.indexOf("\"sample_seq\"");
-  const uint32_t sampleSeq = seqAt < 0 ? 0 : (uint32_t)body.substring(body.indexOf(':', seqAt) + 1).toInt();
+  const uint32_t sampleSeq = doc["sample_seq"] | 0U;
   IPAddress peer = server.client().remoteIP();
   if (room == "paint-01") { paintNodeIp = peer; lastPaintRx = received; lastPaintSeq = sampleSeq; }
   else { weldNodeIp = peer; lastWeldRx = received; lastWeldSeq = sampleSeq; }
-  String topic = "fab/v1/" + room + "/telemetry";
+  recordRoomState(room, doc);
   // Boyut denetimi yukarida; merkezin saat alanlari MQTT tamponuna sigmalidir.
   char epochBuf[24];
   snprintf(epochBuf, sizeof(epochBuf), "%llu", (unsigned long long)receivedEpoch);
-  String enriched = body.substring(0, body.length() - 1) +
+  String compact;
+  serializeJson(doc, compact);
+  String enriched = compact.substring(0, compact.length() - 1) +
     ",\"center_rx_ms\":" + String(received) + ",\"center_rx_epoch_ms\":" +
     (receivedEpoch ? String(epochBuf) : String("null")) +
     ",\"center_boot\":\"" + centralBootId + "\"}";
-  bool accepted = queueEvent(topic, enriched);
-  server.send(accepted ? 200 : 507, "text/plain", accepted ? "OK" : "QUEUE_FULL");
-  if (accepted) Serial.printf("[NODE] %s %s\n", room.c_str(), body.c_str());
+  String& pending = room == "paint-01" ? pendingPaintTelemetry : pendingWeldTelemetry;
+  if (!pending.isEmpty()) ++droppedTelemetry;
+  pending = enriched;
+  server.send(200, "text/plain", "OK");
+  Serial.printf("[NODE] %s %s\n", room.c_str(), body.c_str());
 }
 
 void handleState() {
   String body = server.arg("plain");
-  String room = extractRoom(body);
-  if (room == "welding-01") room = "weld-01";
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonObject>()) {
+    server.send(400, "text/plain", "Gecersiz JSON"); return;
+  }
+  String room = roomFromJson(doc);
   if (room != "paint-01" && room != "weld-01") {
     server.send(400, "text/plain", "Gecersiz room"); return;
   }
   IPAddress peer = server.client().remoteIP();
   if (room == "paint-01") paintNodeIp = peer; else weldNodeIp = peer;
-  bool accepted = sendEvent("fab/v1/" + room + "/state", body);
-  server.send(accepted ? 200 : 507, "text/plain", accepted ? "OK" : "QUEUE_FULL");
+  recordRoomState(room, doc);
+  String& pending = room == "paint-01" ? pendingPaintState : pendingWeldState;
+  if (!pending.isEmpty()) ++droppedState;
+  pending = body;
+  server.send(200, "text/plain", "OK");
 }
 
 void handleOccupancy() {
@@ -659,9 +863,20 @@ void setup() {
   SPI.begin(); reader.PCD_Init(RFID_SS, RFID_RST);
   Serial.printf("[RFID] Version=0x%02X\n", reader.PCD_ReadRegister(MFRC522::VersionReg));
   if (!LittleFS.begin(true)) Serial.println("[FS] Baslatilamadi");
+  if (!LittleFS.exists(QUEUE_FILE) && LittleFS.exists("/queue.old")) {
+    LittleFS.rename("/queue.old", QUEUE_FILE);
+  }
+  discardQueuedSamples();
   if (LittleFS.exists("/cards.json")) {
     File cfg = LittleFS.open("/cards.json", FILE_READ);
-    if (cfg) { cardsConfig = cfg.readString(); cfg.close(); }
+    if (cfg) {
+      String saved = cfg.readString(); cfg.close();
+      JsonDocument doc;
+      if (!deserializeJson(doc, saved) && doc["cards"].is<JsonArray>()) {
+        cardsConfig = saved;
+        centralConfigVer = doc["ver"] | 0;
+      }
+    }
   }
   startNetwork();
   configTime(0, 0, "pool.ntp.org", "time.google.com");
@@ -676,9 +891,15 @@ void setup() {
     server.send(200, "application/json", s);
   });
   server.on("/metrics", HTTP_GET, []() {
+    size_t queueBytes = 0;
+    File queue = LittleFS.open(QUEUE_FILE, FILE_READ);
+    if (queue) { queueBytes = queue.size(); queue.close(); }
     String s = "{\"paint_seq\":" + String(lastPaintSeq) + ",\"paint_rx_ms\":" + String(lastPaintRx) +
       ",\"weld_seq\":" + String(lastWeldSeq) + ",\"weld_rx_ms\":" + String(lastWeldRx) +
-      ",\"queue_bytes\":" + String(LittleFS.exists(QUEUE_FILE) ? LittleFS.open(QUEUE_FILE, FILE_READ).size() : 0) + "}";
+      ",\"queue_bytes\":" + String(queueBytes) +
+      ",\"lost_events\":" + String(lostEvents) +
+      ",\"dropped_telemetry\":" + String(droppedTelemetry) +
+      ",\"dropped_state\":" + String(droppedState) + "}";
     server.send(200, "application/json", s);
   });
   server.begin();
@@ -686,7 +907,7 @@ void setup() {
   tls.setTimeout(2);
   tls.setCACert(CA_CERT);
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
-  mqtt.setBufferSize(1024);
+  if (!mqtt.setBufferSize(2048)) Serial.println("[MQTT] 2048 bayt tampon ayrilamadi");
   mqtt.setKeepAlive(30);
   mqtt.setSocketTimeout(2);
   mqtt.setCallback(onMqttMessage);
@@ -699,6 +920,7 @@ void loop() {
   server.handleClient();
   ensureUplink(now);
   if (!waitingForUplink && WiFi.status() == WL_CONNECTED) ensureMqtt(now);
+  publishPendingSamples();
 
   if (Serial.available()) {
     String cmd = Serial.readStringUntil('\n'); cmd.trim(); cmd.toUpperCase();
@@ -715,8 +937,13 @@ void loop() {
   if (mqtt.connected() && now - lastFlush >= QUEUE_FLUSH_MS) {
     lastFlush = now; flushQueue();
   }
+  if (mqtt.connected() && now - lastCentralState >= CENTRAL_STATE_MS) {
+    lastCentralState = now;
+    publishCentralState();
+  }
 
   if (!cardUid.isEmpty() && now > deadline) {
+    publishAccess(cardUid, nullptr, nullptr, false, "button_timeout");
     cardUid = ""; deadline = 0; Serial.println("[RFID] Kart zaman asimi");
   }
 
@@ -727,8 +954,8 @@ void loop() {
     reader.PICC_HaltA(); reader.PCD_StopCrypto1();
   }
 
-  if (consumeButton(paintEdge, lastPaintPress, now)) handleButton(1, paintDoor, now);
-  if (consumeButton(weldEdge, lastWeldPress, now)) handleButton(2, weldDoor, now);
+  if (consumeButton(paintEdge, lastPaintPress, now)) handleButton(paintDoor, now);
+  if (consumeButton(weldEdge, lastWeldPress, now)) handleButton(weldDoor, now);
 
   updateDoor(paintDoor, now);
   updateDoor(weldDoor, now);

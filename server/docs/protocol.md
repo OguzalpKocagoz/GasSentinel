@@ -235,15 +235,15 @@ Merkez:
 ```json
 {"v":1,"dev":"central-01","via":"central-01", ...,
  "cfg_ver":7,"buffered":0,"dropped":0,
- "inside":[{"uid":"04A1B2C3","room":"paint-01"}]}
+ "dropped_telemetry":0,"dropped_state":0}
 ```
 
 | Alan | Açıklama |
 |---|---|
 | `cfg_ver` | Uygulanan son kart listesi sürümü |
-| `buffered` | Hafızada bekleyen olay sayısı |
-| `dropped` | Hafıza dolduğu için silinen olay sayısı (açılıştan beri) |
-| `inside` | Merkezin bildiği, şu an odada olduğunu beyan etmiş kartlar |
+| `buffered` | LittleFS olay kuyruğunun bayt cinsinden boyutu |
+| `dropped` | Kuyruk dolduğu için kaydedilemeyen önemli olay sayısı (açılıştan beri) |
+| `dropped_telemetry`, `dropped_state` | İnternet kesintisinde atlanan anlık mesaj sayıları |
 
 ### 6.4 `event`
 
@@ -281,9 +281,10 @@ Ortak alan: `type`. Türe göre ek alanlar:
 | `ok` | true | İzin verildi |
 | `unknown_card` | false | Kart listede yok |
 | `no_permission` | false | Kartın bu odaya yetkisi yok |
-| `room_alarm` | false | Oda `danger` durumunda, girişe kapalı |
+| `room_alarm` | false | Oda `danger`, `warmup`, `fault` veya bilinmeyen seviyede; girişe kapalı |
 | `room_offline` | false | Merkez odaya ulaşamıyor, giriş reddedildi |
 | `button_timeout` | false | Kart okundu ama 10 sn içinde oda butonuna basılmadı |
+| `capacity_full` | false | Merkezin personel kayıt kapasitesi dolu |
 
 Biriken olay yeniden gönderilirken `"replay": true` eklenir.
 
@@ -305,7 +306,7 @@ Biriken olay yeniden gönderilirken `"replay": true` eklenir.
 | `set_mode` | `paint-01`, `weld-01` | `{"mode":"auto"}` veya `{"mode":"manual"}` |
 | `set_fan` | `paint-01` | `{"on":true}` / `{"on":false}` |
 | `set_window` | `weld-01` | `{"deg":0..90}` |
-| `resync` | `central-01` | `{}`. Merkez tüm `status` ve `state` mesajlarını yeniden gönderir. |
+| `resync` | `central-01` | `{}`. Merkez kendi `state` mesajını yeniden gönderir; odalar periyodik durum yayınına devam eder. |
 
 **Kurallar (cihazda uygulanır):**
 
@@ -385,6 +386,11 @@ Kart okutuldu
             └─ ───────────────────────────► İZİN: dir=in
 ```
 
+Merkez giriş kararından hemen önce odanın yerel `GET /access-state` adresinden
+`room` ve `level` okur. Yanıt alınmazsa giriş reddedilir; `warmup`, `fault` ve
+bilinmeyen seviyeler de güvenli tarafta `room_alarm` sayılır. Çıkış bu sorguya
+bağlı değildir.
+
 - Kimin hangi odada olduğunu merkez RAM'de tutar ("inside" listesi) ve `state` ile paylaşır. Kalıcı kayıt sunucudadır.
 - Merkez yeniden başlarsa "inside" listesi boşalır. Bu durumda kart okutan kişi giriş olarak kaydedilir. Sunucu, karşılığı olmayan eski girişleri "kapanmadı" olarak işaretler.
 - Çıkış alarmda da serbesttir: alarm anında odadan çıkmak engellenmez.
@@ -394,18 +400,17 @@ Kart okutuldu
 ## 9. İnternet kesintisi
 
 **Kesintide:**
-- `event` mesajları LittleFS'teki halka tampona yazılır (en fazla 500 olay). Dolunca en eskisi silinir ve `dropped` 1 artar.
+- `event` ve `cmd/ack` mesajları LittleFS'teki 64 KB kuyruğa yazılır. Kuyruk dolarsa yeni olay kaydedilemez ve `dropped` 1 artar.
 - `telemetry` biriktirilmez.
 - `status` ve `state` biriktirilmez. Bağlantı gelince güncel halleri gönderilir.
 
 **Bağlantı geri gelince sırayla:**
 1. `central-01/status` → `"online":true` (LWT'nin yazdığı `false`'u ezer)
-2. Odaların `status`'u
-3. Odaların ve merkezin `state`'i
-4. Biriken olaylar, **eskiden yeniye**, `"replay":true` ile. Her biri gönderilip broker'dan onay (PUBACK) alındıktan sonra tampondan silinir.
-5. Normal akış
+2. Merkezin `state`'i; odalar bağlıysa kendi periyodik `state` mesajlarını gönderir.
+3. Biriken olaylar, **eskiden yeniye**, `"replay":true` ile yayınlanır.
+4. Yeni telemetri akışı devam eder.
 
-Bağlantı olayları da kaydedilir: kopma anında `link` / `peer: broker` / `up: false` tampona yazılır, bağlantı gelince `up: true` gönderilir.
+Mevcut PubSubClient firmware'i yayınlarda QoS 0 kullanır; `publish()` başarısı broker PUBACK'i değildir. Kritik olaylar çevrimdışıyken saklanır, ancak ağ üzerindeki kesin teslim garantisi için QoS 1 destekleyen bir istemci ve PUBACK sonrası kuyruktan silme gerekir.
 
 ---
 

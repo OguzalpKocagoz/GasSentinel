@@ -9,6 +9,7 @@
 #include <WebServer.h>
 #include <DHT.h>
 #include <ESP32Servo.h>
+#include <ArduinoJson.h>
 #include <math.h>
 
 // GAS SENTINEL - KAYNAK ODASI / ESP32
@@ -213,30 +214,16 @@ bool parseOccupancyResponse(const String& raw, int& outCount) {
     return true;
   }
 
-  const char* keys[] = {"\"occupants\"", "\"count\""};
-  for (int k = 0; k < 2; ++k) {
-    int idx = s.indexOf(keys[k]);
-    if (idx >= 0) {
-      int colon = s.indexOf(':', idx);
-      if (colon >= 0) {
-        String numPart = s.substring(colon + 1);
-        numPart.trim();
-        String digits = "";
-        for (size_t i = 0; i < numPart.length(); ++i) {
-          if (isDigit(numPart[i])) {
-            digits += numPart[i];
-          } else if (digits.length() > 0) {
-            break;
-          }
-        }
-        if (digits.length() > 0) {
-          outCount = constrain(digits.toInt(), 0, 32);
-          return true;
-        }
-      }
-    }
+  JsonDocument doc;
+  if (deserializeJson(doc, s) || !doc.is<JsonObject>()) return false;
+  if (doc["occupants"].is<int>()) {
+    outCount = constrain(doc["occupants"].as<int>(), 0, 32);
+    return true;
   }
-
+  if (doc["count"].is<int>()) {
+    outCount = constrain(doc["count"].as<int>(), 0, 32);
+    return true;
+  }
   return false;
 }
 
@@ -353,6 +340,12 @@ bool isDangerPattern(unsigned long now) {
 bool dangerActive() {
   return exposureAlarm || lastGasRaw >= dangerRaw ||
          (!isnan(lastHum) && lastHum >= humDangerTh);
+}
+
+const char* levelName() {
+  if (dangerActive()) return "danger";
+  if (!gasValid) return "warmup";
+  return lastGas >= gasLimit || (!isnan(lastHum) && lastHum >= humOpenTh) ? "warn" : "normal";
 }
 
 void updateBuzzer(unsigned long now) {
@@ -498,7 +491,7 @@ void sendTelemetry(unsigned long now) {
     (unsigned long)windowDelayMs,
     (unsigned long)windowCompletedSeq,
     windowCurrentDeg == WINDOW_OPEN_DEG ? "true" : "false",
-    alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal"
+    levelName()
   );
 
   if (len <= 0 || len >= (int)sizeof(payload)) {
@@ -530,37 +523,10 @@ void sendTelemetry(unsigned long now) {
     (unsigned long)sampleSequence, (unsigned long)(txStart - lastSampleMs), (unsigned long)rtt);
 }
 
-String commandStringField(const String& json, const char* key) {
-  String token = "\"" + String(key) + "\"";
-  int p = json.indexOf(token), colon = p < 0 ? -1 : json.indexOf(':', p + token.length());
-  int q1 = colon < 0 ? -1 : json.indexOf('"', colon + 1), q2 = q1 < 0 ? -1 : json.indexOf('"', q1 + 1);
-  return (q1 >= 0 && q2 > q1) ? json.substring(q1 + 1, q2) : "";
-}
-
-bool commandIntField(const String& json, const char* key, int& value) {
-  int p = json.indexOf("\"" + String(key) + "\"");
-  int colon = p < 0 ? -1 : json.indexOf(':', p);
-  if (colon < 0) return false;
-  String tail = json.substring(colon + 1); tail.trim();
-  if (tail.isEmpty()) return false;
-  if (!(isDigit(tail[0]) || tail[0] == '-')) return false;
-  value = tail.toInt(); return true;
-}
-
-bool commandBoolField(const String& json, const char* key, bool& value) {
-  int p = json.indexOf("\"" + String(key) + "\"");
-  int colon = p < 0 ? -1 : json.indexOf(':', p);
-  if (colon < 0) return false;
-  String tail = json.substring(colon + 1); tail.trim();
-  if (tail.startsWith("true")) { value = true; return true; }
-  if (tail.startsWith("false")) { value = false; return true; }
-  return false;
-}
-
 void publishState() {
   long left = remoteManual ? max(0L, (long)(remoteManualUntil - millis()) / 1000L) : 0;
   String payload = "{\"v\":1,\"dev\":\"weld-01\",\"room\":\"weld-01\",\"level\":\"";
-  payload += alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal";
+  payload += levelName();
   payload += "\",\"mode\":\"" + String(remoteManual ? "manual" : "auto") + "\",\"manual_left_s\":";
   payload += remoteManual ? String(left) : "null";
   payload += ",\"window\":{\"deg\":" + String(windowCurrentDeg == WINDOW_OPEN_DEG ? 90 : 0) +
@@ -576,13 +542,27 @@ void publishState() {
   }
 }
 
+void handleAccessState() {
+  JsonDocument doc;
+  doc["room"] = ROOM_ID;
+  doc["level"] = levelName();
+  String body;
+  serializeJson(doc, body);
+  commandServer.send(200, "application/json", body);
+}
+
 void handleRemoteCommand() {
-  String body = commandServer.arg("plain");
-  String cmd = commandStringField(body, "cmd");
-  String mode = commandStringField(body, "mode");
+  JsonDocument doc;
+  const bool valid = !deserializeJson(doc, commandServer.arg("plain")) && doc.is<JsonObject>();
+  const char* cmdField = valid ? doc["cmd"].as<const char*>() : nullptr;
+  const char* modeField = valid ? doc["args"]["mode"].as<const char*>() : nullptr;
+  String cmd = cmdField ? cmdField : "";
+  String mode = modeField ? modeField : "";
   const char* status = "ok";
   const char* reason = nullptr;
-  if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
+  if (!valid || cmd.isEmpty() || !doc["args"].is<JsonObject>()) {
+    status = "rejected"; reason = "bad_args";
+  } else if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
     remoteManual = mode == "manual";
     remoteManualUntil = remoteManual ? millis() + MANUAL_TIMEOUT_MS : 0;
     // Manuel moda gecis mevcut pencere konumunu korur; alarm sirasinda kapatmaz.
@@ -590,9 +570,11 @@ void handleRemoteCommand() {
       ? (windowTargetDeg == WINDOW_OPEN_DEG ? MODE_FORCE_ON : MODE_FORCE_OFF)
       : MODE_AUTO;
     if (!remoteManual) updateWindowTargetByEnvironment(lastHum, lastGas, gasValid);
+  } else if (cmd == "set_mode") {
+    status = "rejected"; reason = "bad_args";
   } else if (cmd == "set_window") {
-    int deg = -1;
-    if (!commandIntField(body, "deg", deg) || (deg != 0 && deg != 90)) { status = "rejected"; reason = "bad_args"; }
+    int deg = doc["args"]["deg"] | -1;
+    if (!doc["args"]["deg"].is<int>() || (deg != 0 && deg != 90)) { status = "rejected"; reason = "bad_args"; }
     else if (!remoteManual) { status = "rejected"; reason = "auto_mode"; }
     else if (deg == 0 && dangerActive()) { status = "rejected"; reason = "danger_lock"; }
     else {
@@ -601,8 +583,8 @@ void handleRemoteCommand() {
       windowTriggerMs = millis(); windowTriggerSeq = 0; windowCompletedSeq = 0;
     }
   } else if (cmd == "set_led" || cmd == "set_buzzer") {
-    bool on = false;
-    if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
+    bool on = doc["args"]["on"].as<bool>();
+    if (!doc["args"]["on"].is<bool>()) { status = "rejected"; reason = "bad_args"; }
     else if (cmd == "set_led") ledMode = on ? MODE_FORCE_ON : MODE_FORCE_OFF;
     else buzzMode = on ? MODE_FORCE_ON : MODE_FORCE_OFF;
     updateLED();
@@ -616,16 +598,29 @@ void handleRemoteCommand() {
 }
 
 void handleRemoteConfig() {
-  String body = commandServer.arg("plain");
-  int ver, warn, danger, seconds, humWarn = 60, humClose = 52, humDanger = 80;
-  commandIntField(body, "hum_warn", humWarn); commandIntField(body, "hum_close", humClose);
-  commandIntField(body, "hum_danger", humDanger);
-  if (!commandIntField(body, "ver", ver) || !commandIntField(body, "warn", warn) ||
-      !commandIntField(body, "danger", danger) || !commandIntField(body, "telemetry_s", seconds) ||
+  JsonDocument doc;
+  if (deserializeJson(doc, commandServer.arg("plain")) || !doc.is<JsonObject>() ||
+      !doc["thr"].is<JsonObject>()) {
+    commandServer.send(400, "text/plain", "bad_config"); return;
+  }
+  const int ver = doc["ver"] | 0;
+  const int warn = doc["thr"]["warn"].isNull() ? 1024 : doc["thr"]["warn"].as<int>();
+  const int danger = doc["thr"]["danger"].isNull() ? 2500 : doc["thr"]["danger"].as<int>();
+  const int seconds = doc["telemetry_s"] | 0;
+  const int humWarn = doc["hum_warn"] | 60;
+  const int humClose = doc["hum_close"] | 52;
+  const int humDanger = doc["hum_danger"] | 80;
+  if (ver <= 0 || !doc["ver"].is<int>() || !doc["telemetry_s"].is<int>() ||
+      (!doc["thr"]["warn"].isNull() && !doc["thr"]["warn"].is<int>()) ||
+      (!doc["thr"]["danger"].isNull() && !doc["thr"]["danger"].is<int>()) ||
+      (!doc["hum_warn"].isNull() && !doc["hum_warn"].is<int>()) ||
+      (!doc["hum_close"].isNull() && !doc["hum_close"].is<int>()) ||
+      (!doc["hum_danger"].isNull() && !doc["hum_danger"].is<int>()) ||
       warn < 0 || danger <= warn || danger > 4095 || seconds < 1 || seconds > 60 ||
       humClose < 0 || humWarn <= humClose || humDanger <= humWarn || humDanger > 100) {
     commandServer.send(400, "text/plain", "bad_config"); return;
   }
+  if (ver <= cfgVer) { commandServer.send(200, "text/plain", "OK"); return; }
   cfgVer = ver;
   gasLimit = (warn / 4095.0f) * 100.0f;
   dangerRaw = (uint16_t)danger;
@@ -768,6 +763,7 @@ void setup() {
   ensureBulgurConnection(millis());
   commandServer.on("/command", HTTP_POST, handleRemoteCommand);
   commandServer.on("/config", HTTP_POST, handleRemoteConfig);
+  commandServer.on("/access-state", HTTP_GET, handleAccessState);
   commandServer.begin();
   Serial.println("[KAYNAK ODASI] Hazir (LED=21, BUZZER=19, SERVO=18, GAS=34, DHT=4)");
 }

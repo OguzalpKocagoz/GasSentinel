@@ -70,7 +70,7 @@ LEVELS = {"warmup", "normal", "warn", "danger", "fault"}
 # Yönetimden eşik girilmemişse kullanılır; frontend/src/api.js DEFAULT_THR ile aynı olmalı.
 DEFAULT_THR = {"warn": 1500, "danger": 2500}
 RANK = {"normal": 0, "warn": 1, "danger": 2}
-ACCESS_REASONS = {"ok", "unknown_card", "no_permission", "room_alarm", "room_offline", "button_timeout"}
+ACCESS_REASONS = {"ok", "unknown_card", "no_permission", "room_alarm", "room_offline", "button_timeout", "capacity_full"}
 ACK_STATUSES = {"ok", "rejected", "expired"}
 ENVELOPE = ("v", "dev", "via", "boot", "seq", "up_ms", "ts")
 

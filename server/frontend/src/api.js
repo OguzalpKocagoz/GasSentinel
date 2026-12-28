@@ -60,6 +60,7 @@ export const REASON = {
   room_alarm: 'Odada alarm',
   room_offline: 'Odaya ulaşılamıyor',
   button_timeout: 'Oda seçilmedi',
+  capacity_full: 'Oda kapasitesi dolu',
 }
 
 export const ACK = {

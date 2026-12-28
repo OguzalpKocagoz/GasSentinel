@@ -238,11 +238,13 @@ def test_access_and_presence(ingest, store):
     access("paint-01", "in", granted=False, reason="room_alarm", t=3000)
     assert open_rooms() == []
     access("paint-01", "out", t=4000, replay=True)
+    access("paint-01", "in", granted=False, reason="capacity_full", t=5000)
     statuses = sorted(v["status"] for v in store.get("presence").values())
     assert statuses == ["closed", "closed", "unclosed"]
     assert any("in_ts" not in v for v in store.get("presence").values())   # giriş kaydı olmayan çıkış
     log = sorted(store.get("access_log").values(), key=lambda a: a["ts"])
     assert log[0]["card_name"] == "Ayşe" and log[3]["reason"] == "room_alarm" and log[4]["replay"] is True
+    assert log[5]["reason"] == "capacity_full" and log[5]["granted"] is False
 
 
 def test_ack_and_config_applied(ingest, store):

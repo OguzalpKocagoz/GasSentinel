@@ -327,11 +327,13 @@ function CentralInfo({ live, now }) {
           '–'
         )}
       </dd>
-      <dt>Bekleyen olay</dt>
+      <dt>Olay kuyruğu (bayt)</dt>
       <dd>
         {st?.buffered ?? '–'}
         {st?.dropped ? <span className="bad-text"> · {st.dropped} olay kayboldu</span> : null}
       </dd>
+      <dt>Atlanan anlık veri</dt>
+      <dd>{st ? (st.dropped_telemetry || 0) + (st.dropped_state || 0) : '–'}</dd>
       <dt>Kart listesi sürümü</dt>
       <dd className="mono">{st?.cfg_ver ?? '–'}</dd>
     </dl>

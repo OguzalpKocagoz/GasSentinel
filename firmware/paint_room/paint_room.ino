@@ -7,6 +7,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DHT.h>
+#include <ArduinoJson.h>
 
 // GAS SENTINEL - BOYA ODASI / RASPBERRY PI PICO W
 // Arduino-Pico (Earle Philhower)
@@ -166,6 +167,12 @@ bool isDangerPattern(unsigned long now) {
 
 bool dangerActive() {
   return gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh);
+}
+
+const char* levelName() {
+  if (dangerActive()) return "danger";
+  if (millis() < GAS_WARMUP_MS || sampleSequence == 0) return "warmup";
+  return gasAlarm || humAlarm ? "warn" : "normal";
 }
 
 void updateAlarmOutputs(unsigned long now) {
@@ -379,7 +386,7 @@ String createPayload(unsigned long now) {
   json += ",\"act_delay_ms\":" + String(fanDelayMs);
   json += ",\"act_sample_seq\":" + String(fanSampleSeq);
   json += ",\"actuator_on\":" + String(fanAcik ? "true" : "false");
-  json += ",\"level\":\"" + String(alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal") + "\"";
+  json += ",\"level\":\"" + String(levelName()) + "\"";
   json += "}";
   return json;
 }
@@ -443,32 +450,6 @@ void sendTelemetry(unsigned long now) {
   }
 }
 
-String commandStringField(const String& json, const char* key) {
-  String token = "\"" + String(key) + "\"";
-  int p = json.indexOf(token), colon = p < 0 ? -1 : json.indexOf(':', p + token.length());
-  int q1 = colon < 0 ? -1 : json.indexOf('"', colon + 1), q2 = q1 < 0 ? -1 : json.indexOf('"', q1 + 1);
-  return (q1 >= 0 && q2 > q1) ? json.substring(q1 + 1, q2) : "";
-}
-
-bool commandBoolField(const String& json, const char* key, bool& value) {
-  int p = json.indexOf("\"" + String(key) + "\"");
-  int colon = p < 0 ? -1 : json.indexOf(':', p);
-  if (colon < 0) return false;
-  String tail = json.substring(colon + 1); tail.trim();
-  if (tail.startsWith("true")) { value = true; return true; }
-  if (tail.startsWith("false")) { value = false; return true; }
-  return false;
-}
-
-bool commandIntField(const String& json, const char* key, int& value) {
-  int p = json.indexOf("\"" + String(key) + "\"");
-  int colon = p < 0 ? -1 : json.indexOf(':', p);
-  if (colon < 0) return false;
-  String tail = json.substring(colon + 1); tail.trim();
-  if (tail.isEmpty() || !(isDigit(tail[0]) || tail[0] == '-')) return false;
-  value = tail.toInt(); return true;
-}
-
 bool postCentralJson(const char* path, const String& payload) {
   WiFiClient client;
   client.setTimeout(1200);
@@ -486,32 +467,48 @@ bool postCentralJson(const char* path, const String& payload) {
 void publishState() {
   long left = otomatikMod ? 0 : max(0L, (long)(manualUntil - millis()) / 1000L);
   String state = "{\"v\":1,\"dev\":\"paint-01\",\"room\":\"paint-01\",\"level\":\"";
-  state += alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal";
+  state += levelName();
   state += "\",\"mode\":\"" + String(otomatikMod ? "auto" : "manual") + "\",\"manual_left_s\":";
   state += otomatikMod ? "null" : String(left);
   state += ",\"fan\":{\"on\":" + String(fanAcik ? "true" : "false") + "},\"cfg_ver\":" + String(cfgVer) + "}";
   postCentralJson("/state", state);
 }
 
+void handleAccessState() {
+  JsonDocument doc;
+  doc["room"] = ROOM_ID;
+  doc["level"] = levelName();
+  String body;
+  serializeJson(doc, body);
+  commandServer.send(200, "application/json", body);
+}
+
 void handleRemoteCommand() {
-  String body = commandServer.arg("plain");
-  String cmd = commandStringField(body, "cmd");
-  String mode = commandStringField(body, "mode");
+  JsonDocument doc;
+  const bool valid = !deserializeJson(doc, commandServer.arg("plain")) && doc.is<JsonObject>();
+  const char* cmdField = valid ? doc["cmd"].as<const char*>() : nullptr;
+  const char* modeField = valid ? doc["args"]["mode"].as<const char*>() : nullptr;
+  String cmd = cmdField ? cmdField : "";
+  String mode = modeField ? modeField : "";
   const char* status = "ok";
   const char* reason = nullptr;
-  if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
+  if (!valid || cmd.isEmpty() || !doc["args"].is<JsonObject>()) {
+    status = "rejected"; reason = "bad_args";
+  } else if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
     otomatikMod = mode == "auto";
     manualUntil = otomatikMod ? 0 : millis() + MANUAL_TIMEOUT_MS;
     if (otomatikMod || dangerActive()) setFan(gasAlarm || humAlarm || dangerActive());
+  } else if (cmd == "set_mode") {
+    status = "rejected"; reason = "bad_args";
   } else if (cmd == "set_fan") {
-    bool on = false;
-    if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
+    bool on = doc["args"]["on"].as<bool>();
+    if (!doc["args"]["on"].is<bool>()) { status = "rejected"; reason = "bad_args"; }
     else if (otomatikMod) { status = "rejected"; reason = "auto_mode"; }
     else if (!on && dangerActive()) { status = "rejected"; reason = "danger_lock"; }
     else setFan(on);
   } else if (cmd == "set_led" || cmd == "set_buzzer") {
-    bool on = false;
-    if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
+    bool on = doc["args"]["on"].as<bool>();
+    if (!doc["args"]["on"].is<bool>()) { status = "rejected"; reason = "bad_args"; }
     else if (cmd == "set_led") { ledMode = on ? ACT_ON : ACT_OFF; updateAlarmOutputs(millis()); }
     else { buzzMode = on ? ACT_ON : ACT_OFF; updateAlarmOutputs(millis()); }
   } else { status = "rejected"; reason = "unknown_cmd"; }
@@ -523,16 +520,29 @@ void handleRemoteCommand() {
 }
 
 void handleRemoteConfig() {
-  String body = commandServer.arg("plain");
-  int ver, warn, danger, seconds, humWarn = 60, humClose = 52, humDanger = 80;
-  commandIntField(body, "hum_warn", humWarn); commandIntField(body, "hum_close", humClose);
-  commandIntField(body, "hum_danger", humDanger);
-  if (!commandIntField(body, "ver", ver) || !commandIntField(body, "warn", warn) ||
-      !commandIntField(body, "danger", danger) || !commandIntField(body, "telemetry_s", seconds) ||
+  JsonDocument doc;
+  if (deserializeJson(doc, commandServer.arg("plain")) || !doc.is<JsonObject>() ||
+      !doc["thr"].is<JsonObject>()) {
+    commandServer.send(400, "text/plain", "bad_config"); return;
+  }
+  const int ver = doc["ver"] | 0;
+  const int warn = doc["thr"]["warn"].isNull() ? 1500 : doc["thr"]["warn"].as<int>();
+  const int danger = doc["thr"]["danger"].isNull() ? 2500 : doc["thr"]["danger"].as<int>();
+  const int seconds = doc["telemetry_s"] | 0;
+  const int humWarn = doc["hum_warn"] | 60;
+  const int humClose = doc["hum_close"] | 52;
+  const int humDanger = doc["hum_danger"] | 80;
+  if (ver <= 0 || !doc["ver"].is<int>() || !doc["telemetry_s"].is<int>() ||
+      (!doc["thr"]["warn"].isNull() && !doc["thr"]["warn"].is<int>()) ||
+      (!doc["thr"]["danger"].isNull() && !doc["thr"]["danger"].is<int>()) ||
+      (!doc["hum_warn"].isNull() && !doc["hum_warn"].is<int>()) ||
+      (!doc["hum_close"].isNull() && !doc["hum_close"].is<int>()) ||
+      (!doc["hum_danger"].isNull() && !doc["hum_danger"].is<int>()) ||
       warn < 0 || danger <= warn || danger > 4095 || seconds < 1 || seconds > 60 ||
       humClose < 0 || humWarn <= humClose || humDanger <= humWarn || humDanger > 100) {
     commandServer.send(400, "text/plain", "bad_config"); return;
   }
+  if (ver <= cfgVer) { commandServer.send(200, "text/plain", "OK"); return; }
   cfgVer = ver;
   gasOnAdc = warn;
   gasOffAdc = max(0, warn - max(10, warn / 10));
@@ -674,6 +684,7 @@ void setup() {
   lastWifiAttempt = millis();
   commandServer.on("/command", HTTP_POST, handleRemoteCommand);
   commandServer.on("/config", HTTP_POST, handleRemoteConfig);
+  commandServer.on("/access-state", HTTP_GET, handleAccessState);
   commandServer.begin();
 }
 

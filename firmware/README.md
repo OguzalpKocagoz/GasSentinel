@@ -24,9 +24,9 @@ Merkez, MQTT komutunu odanın `/command` endpoint'ine aktarır. Oda komutu uygul
 
 ## Gerekli Arduino kütüphaneleri
 
-- Merkez ESP32: `PubSubClient`, `MFRC522`, `ESP32Servo`, ESP32 çekirdeğinin `WiFi`, `WebServer`, `HTTPClient`, `LittleFS` bileşenleri.
-- Boya Pico W: Arduino-Pico (Earle Philhower), `DHT sensor library`, çekirdeğin `WiFi` ve `WebServer` bileşenleri.
-- Kaynak ESP32: `DHT sensor library`, `ESP32Servo`, ESP32 çekirdeğinin `WiFi`, `WebServer`, `HTTPClient` bileşenleri.
+- Merkez ESP32: `PubSubClient`, `MFRC522`, `ESP32Servo`, `ArduinoJson` 7, ESP32 çekirdeğinin `WiFi`, `WebServer`, `HTTPClient`, `LittleFS` bileşenleri.
+- Boya Pico W: Arduino-Pico (Earle Philhower), `DHT sensor library`, `ArduinoJson` 7, çekirdeğin `WiFi` ve `WebServer` bileşenleri.
+- Kaynak ESP32: `DHT sensor library`, `ESP32Servo`, `ArduinoJson` 7, ESP32 çekirdeğinin `WiFi`, `WebServer`, `HTTPClient` bileşenleri.
 
 ## Beklenen seri port doğrulaması
 
@@ -35,6 +35,19 @@ Merkez, MQTT komutunu odanın `/command` endpoint'ine aktarır. Oda komutu uygul
 - Panel komut tablosu: `Bekliyor` → `Uygulandı` veya açıklamalı `Reddedildi`.
 
 Manuel mod 10 dakika sonra otomatik moda döner. Tehlike seviyesinde fanı kapatma ve pencereyi kapatma komutu cihaz tarafından reddedilir.
+
+Merkez RFID girişinde kartın seçilen oda yetkisini ve odanın
+`GET /access-state` yanıtıyla güncel erişilebilirlik/alarm seviyesini denetler.
+Çıkış işlemi alarmda ve
+bağlantı kesintisinde de serbesttir. Merkez saati eşitlenmemişse bulut komutunu
+`no_clock` ile reddeder; süresi dolmuş `exp_ms` için `expired` yanıtı verir.
+Oda ayarları sunucunun `thr.warn` ve `thr.danger` alanlarından okunur.
+
+Sahada RFID akışını şu sırayla doğrulayın: tanınmayan kart, yalnızca diğer
+odaya yetkili kart, çevrimdışı oda, `danger` seviyesindeki oda ve normal giriş.
+İçeride görünen kartın çıkışı, oda çevrimdışıyken ve alarmdayken de kapıyı
+açmalıdır. Son olarak NTP yokken ve `exp_ms` geçtikten sonra gönderilen
+komutların uygulanmadığını paneldeki yanıt tablosundan kontrol edin.
 
 ## Parolalar
 
@@ -57,6 +70,7 @@ Eski parolalar GitHub geçmişinde göründüğü için değiştirilmelidir.
 - Panelin geçmişteki Gecikme testleri sekmesi bu değerleri gösterir. Geçmiş bölümünde kayıt sayısı, ortanca, p95 ve en yüksek süre otomatik hesaplanır; CSV rapora kopyalanabilecek ölçüm satırlarını içerir. `estimated_sample_to_server_ms`, örnekleme→HTTP + **önceki** HTTP RTT/2 + merkez→sunucu toplamıdır; önceki RTT güncel paketin ağ süresini doğrudan ölçmez. Bu istatistikler sadece sunucuya ulaşmış örnekleri kapsar, kayıp oranı değildir.
 - Komut yanıtında `center_rx_ms`, varsa `center_rx_epoch_ms`, `room_http_rtt_ms` ve `room_apply_ms` vardır. Sunucu `commands/{id}` altında komut oluşturma→merkeze ulaşma, oda HTTP gidiş dönüşü, merkez→yanıt ve toplam süreyi otomatik tutar. Saat eşzamanı yoksa ilk/son aşama boş görünür. `room_apply_ms` oda kartının uptime değeridir; başka cihazın saatiyle çıkarılmaz.
 - Merkezi yerel ağdan `GET http://192.168.4.1/metrics` ile son örnek numaraları, merkeze varış uptime değerleri ve çevrimdışı kuyruk boyutu görülebilir. Sunucuda `diagnostics/telemetry/{oda}` en son iletim ölçümünü tutar; `readings/{oda}` ise her örneğin `diag` alanını saklar.
+- Çevrimdışıyken düzenli telemetri ve durum mesajları flash kuyruğuna eklenmez. Kuyruk RFID, alarm ve komut yanıtı gibi olaylar için ayrılır. Yeni bağlantıda odalar tekrar güncel durum gönderir; eski firmware'den kalan telemetri kuyruğu temizlenir.
 
 Boya odası Pico W'dir; merkez AP kapalıyken sensör ve buzzer/LED döngüsü bağımsız devam eder. Wi-Fi 10 saniye aralıkla non-blocking yeniden denenir, kapı isteği 5 saniyede bir yapılır ve merkez HTTP bağlantı beklemeleri en fazla 500 ms ile sınırlandırılır. Bağlantı yokken tekrar tekrar "gönderim atlandı" yazılmaz.
 
