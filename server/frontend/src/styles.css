@@ -396,3 +396,14 @@ label.check { flex-direction: row; align-items: center; gap: 7px; color: var(--i
   label.check { min-height: 44px; }
 }
 @media (max-width: 350px) { .topbar .icon-btn { min-width: 36px; padding-inline: 6px; } }
+
+/* ---------- Geçmiş otomatik yenileme göstergesi, canlı durum, seçili satır ve sensör tablo sayfalaması stilleri ---------- */
+.refresh-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 34px; font-size: 14px; }
+.refresh-status .dot, .refresh-status .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.refresh-status .live-dot { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-tint); }
+.refresh-status .muted { margin-left: auto; }
+.sensor-filters { align-items: end; }
+.sensor-table tr { cursor: pointer; }
+.sensor-table tbody tr:hover td, .sensor-table tbody tr.selected-row td { background: var(--soft); }
+.sensor-table tbody tr.selected-row td:first-child { box-shadow: inset 3px 0 var(--brand); }
+.table-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }

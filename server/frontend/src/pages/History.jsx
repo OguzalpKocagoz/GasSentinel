@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Bar, Line } from 'react-chartjs-2'
 import { get, ref } from 'firebase/database'
 import { ACK, ACK_REASON, CAUSE, commandStatus, fmtInside, fmtTime, LEVEL, personName, ROOM_LABEL } from '../api.js'
@@ -7,7 +7,7 @@ import TableWrap from '../TableWrap.jsx'
 import { COLORS, thresholdLine, timeScale } from '../charts.js'
 import * as data from '../data.js'
 import { db } from '../firebase.js'
-import { PRESENCE_STALE_MS } from '../useLive.js'
+import { PRESENCE_STALE_MS, roomLink } from '../useLive.js'
 import { AccessTable } from './Dashboard.jsx'
 
 const RANGES = [
@@ -44,7 +44,9 @@ const LATENCY_FIELDS = [
   ['estimated_sample_to_server_ms', 'Toplam tahmin'],
 ]
 
-export default function History({ rooms, isAdmin }) {
+const seconds = (ms) => ms == null ? '—' : `${(ms / 1000).toFixed(3)} sn`
+
+export default function History({ rooms, isAdmin, live, now }) {
   const [dev, setDev] = useState(rooms[0])
   const [range, setRange] = useState('1h')
   const [series, setSeries] = useState(null)
@@ -54,23 +56,55 @@ export default function History({ rooms, isAdmin }) {
   const [tick, setTick] = useState(0)
   const [chartType, setChartType] = useState('line')
   const [personFilter, setPersonFilter] = useState('all')
+  const [liveMode, setLiveMode] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [lastUpdated, setLastUpdated] = useState(null)
+  const [selectedTs, setSelectedTs] = useState(null)
 
   const ms = RANGES.find((r) => r.id === range).ms
   const [span, setSpan] = useState({ from: Date.now() - ms, to: Date.now() })
 
   useEffect(() => {
+    let cancelled = false
     const to = Date.now()
     const from = to - ms
     setSpan({ from, to })
     setError('')
-    data
-      .readings(dev, from, to)
-      .then(setSeries)
-      .catch((e) => setError(`Veri alınamadı: ${e.message}`))
-    get(ref(db, `config/${dev}`))
-      .then((s) => setThr(s.val() ? { warn: s.val().warn ?? null, danger: s.val().danger ?? null } : null))
-      .catch(() => setThr(null))
-  }, [dev, ms, tick])
+    setRefreshing(true)
+    Promise.all([
+      data.readings(dev, from, to),
+      get(ref(db, `config/${dev}`)).then((s) => s.val()),
+    ]).then(([nextSeries, cfg]) => {
+      if (cancelled) return
+      setSeries(nextSeries)
+      setThr(cfg ? { warn: cfg.warn ?? null, danger: cfg.danger ?? null } : null)
+      setLastUpdated(Date.now())
+    }).catch((e) => {
+      if (!cancelled) setError(`Veri alınamadı: ${e.message}`)
+    }).finally(() => {
+      if (!cancelled) setRefreshing(false)
+    })
+    return () => { cancelled = true }
+  }, [dev, ms, tick, liveMode])
+
+  const refreshNow = useCallback(() => setTick((value) => value + 1), [])
+
+  useEffect(() => {
+    if (liveMode) {
+      refreshNow()
+      const timer = window.setInterval(refreshNow, 60_000)
+      return () => window.clearInterval(timer)
+    }
+    const timer = window.setInterval(refreshNow, 60_000)
+    return () => window.clearInterval(timer)
+  }, [liveMode, refreshNow])
+
+  const deviceOffline = live ? roomLink(live, dev, now) === 'offline' : false
+  const deviceUnknown = live ? roomLink(live, dev, now) === 'unknown' : false
+
+  useEffect(() => {
+    if (liveMode && (deviceOffline || deviceUnknown)) setLiveMode(false)
+  }, [liveMode, deviceOffline, deviceUnknown])
 
   const rows = series?.rows || []
   const datasets = [
@@ -80,7 +114,7 @@ export default function History({ rooms, isAdmin }) {
       borderColor: COLORS.gas,
       backgroundColor: 'rgba(59,130,246,0.1)',
       fill: true,
-      pointRadius: 0,
+      pointRadius: selectedTs == null ? 0 : rows.map((r) => Math.abs((r.ts || 0) - selectedTs) < 1500 ? 7 : 0),
       borderWidth: 1.8,
       yAxisID: 'y',
     },
@@ -90,7 +124,7 @@ export default function History({ rooms, isAdmin }) {
       label: 'Gaz (dakika en yüksek)',
       data: rows.map((r) => ({ x: r.ts, y: r.max_filt })),
       borderColor: COLORS.gasMax,
-      pointRadius: 0,
+      pointRadius: selectedTs == null ? 0 : rows.map((r) => Math.abs((r.ts || 0) - selectedTs) < 1500 ? 7 : 0),
       borderWidth: 1,
       yAxisID: 'y',
     })
@@ -102,7 +136,7 @@ export default function History({ rooms, isAdmin }) {
       label: 'Sıcaklık (°C)',
       data: rows.map((r) => ({ x: r.ts, y: r.temp_c })),
       borderColor: COLORS.temp,
-      pointRadius: 0,
+      pointRadius: selectedTs == null ? 0 : rows.map((r) => Math.abs((r.ts || 0) - selectedTs) < 1500 ? 7 : 0),
       borderWidth: 1.5,
       yAxisID: 'y1',
     },
@@ -110,7 +144,7 @@ export default function History({ rooms, isAdmin }) {
       label: 'Nem (%)',
       data: rows.map((r) => ({ x: r.ts, y: r.rh })),
       borderColor: COLORS.rh,
-      pointRadius: 0,
+      pointRadius: selectedTs == null ? 0 : rows.map((r) => Math.abs((r.ts || 0) - selectedTs) < 1500 ? 7 : 0),
       borderWidth: 1.5,
       yAxisID: 'y1',
     }
@@ -140,8 +174,15 @@ export default function History({ rooms, isAdmin }) {
               </button>
             ))}
           </div>
-          <button className="btn ghost small" onClick={() => setTick((t) => t + 1)}>
-            Yenile
+          <button className="btn ghost small" disabled={refreshing} onClick={refreshNow}>
+            {refreshing ? 'Yenileniyor…' : 'Yenile'}
+          </button>
+          <button
+            className={`btn small ${liveMode ? 'primary' : 'ghost'}`}
+            disabled={deviceOffline || deviceUnknown}
+            onClick={() => setLiveMode((value) => !value)}
+          >
+            {liveMode ? 'Canlı izlemeyi durdur' : 'Canlı izleme'}
           </button>
           <div className="seg">
             <button className={chartType === 'line' ? 'on' : ''} onClick={() => setChartType('line')}>Çizgi</button>
@@ -149,6 +190,18 @@ export default function History({ rooms, isAdmin }) {
           </div>
           <button className="btn ghost small" onClick={() => exportRows(rows, dev)}>CSV dışa aktar</button>
         </div>
+        <div className="refresh-status" role="status">
+          <span className={liveMode ? 'live-dot' : 'dot'} />
+          {liveMode ? 'Canlı izleme açık · otomatik yenileme 60 sn' : 'Otomatik yenileme 60 sn'}
+          <span className="muted">Son güncelleme: {lastUpdated ? fmtTime(lastUpdated, true) : 'henüz yok'}</span>
+        </div>
+        {(deviceOffline || deviceUnknown) && (
+          <div className="warn-box">
+            <b>{ROOM_LABEL[dev]} çevrim dışı veya bağlantısı bilinmiyor.</b>{' '}
+            Aşağıdaki veriler geçmiş kayıtlarıdır; canlı veri gibi değerlendirilmemelidir.
+            {liveMode && ' Canlı izleme cihaz bağlantısı gelene kadar durduruldu.'}
+          </div>
+        )}
         {error && <div className="error">{error}</div>}
         <div className="chart-lg">
           {rows.length === 0 ? (
@@ -189,6 +242,17 @@ export default function History({ rooms, isAdmin }) {
         </p>
       </section>
 
+      <SensorTable
+        rows={rows}
+        dev={dev}
+        cfg={thr}
+        selectedTs={selectedTs}
+        onSelect={(ts) => {
+          setSelectedTs(ts)
+          document.querySelector('.history .chart-lg')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }}
+      />
+
       <section className="card">
         <div className="seg wrap">
           {LOG_TABS.filter((t) => isAdmin || !t.admin).map((t) => (
@@ -210,17 +274,150 @@ export default function History({ rooms, isAdmin }) {
   )
 }
 
-const seconds = (ms) => ms == null ? '—' : `${(ms / 1000).toFixed(3)} sn`
+function SensorTable({ rows, dev, cfg, selectedTs, onSelect }) {
+  const [alarmFilter, setAlarmFilter] = useState('all')
+  const [actuatorFilter, setActuatorFilter] = useState('all')
+  const [sortNewest, setSortNewest] = useState(true)
+  const [page, setPage] = useState(1)
+  const pageSize = 50
+
+  const levelOfRow = (row) => {
+    if (row.level) return row.level
+    const value = row.filt
+    if (value == null) return 'unknown'
+    const warn = cfg?.warn ?? 1500
+    const danger = cfg?.danger ?? 2500
+    return value >= danger ? 'danger' : value >= warn ? 'warn' : 'normal'
+  }
+
+  const actuatorOfRow = (row, devName) => {
+    if (row.diag?.actuator_on == null) return 'unknown'
+    return row.diag.actuator_on ? (devName === 'paint-01' ? 'fan-on' : 'window-open')
+      : (devName === 'paint-01' ? 'fan-off' : 'window-closed')
+  }
+
+  useEffect(() => setPage(1), [alarmFilter, actuatorFilter, sortNewest, dev])
+
+  const recent = rows.slice(-500)
+  const filtered = recent.filter((row) => {
+    const alarmOk = alarmFilter === 'all' || levelOfRow(row) === alarmFilter
+    const actuator = actuatorOfRow(row, dev)
+    const actuatorOk = actuatorFilter === 'all' || actuator === actuatorFilter
+    return alarmOk && actuatorOk
+  }).sort((a, b) => sortNewest ? (b.ts || 0) - (a.ts || 0) : (a.ts || 0) - (b.ts || 0))
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const safePage = Math.min(page, pageCount)
+  const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
+
+  const exportSensor = () => {
+    const columns = ['Zaman', 'Gaz ham', 'Gaz filtreli', 'Sicaklik C', 'Nem %', 'Alarm', 'Aktuator']
+    const csv = [columns.join(','), ...filtered.map((row) => {
+      const alarm = levelOfRow(row)
+      const actuator = actuatorOfRow(row, dev)
+      return [fmtTime(row.ts, true), row.raw ?? '', row.filt ?? '', row.temp_c ?? '', row.rh ?? '', alarm, actuator]
+        .map((value) => `"${String(value).replaceAll('"', '""')}"`).join(',')
+    })].join('\n')
+    const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `gassentinel-${dev}-olcumler-${new Date().toISOString().slice(0, 10)}.csv`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return <section className="card">
+    <div className="row">
+      <h2>Ölçüm kayıtları</h2>
+      <button className="btn ghost small" onClick={exportSensor} disabled={!filtered.length}>CSV dışa aktar</button>
+    </div>
+    <div className="form-row sensor-filters">
+      <label>Alarm
+        <select value={alarmFilter} onChange={(event) => setAlarmFilter(event.target.value)}>
+          <option value="all">Tümü</option><option value="normal">Normal</option><option value="warn">Uyarı</option>
+          <option value="danger">Tehlike</option><option value="fault">Sensör arızası</option><option value="unknown">Belirsiz</option>
+        </select>
+      </label>
+      <label>Aktüatör
+        <select value={actuatorFilter} onChange={(event) => setActuatorFilter(event.target.value)}>
+          <option value="all">Tümü</option>
+          {dev === 'paint-01'
+            ? <><option value="fan-on">Fan açık</option><option value="fan-off">Fan kapalı</option></>
+            : <><option value="window-open">Pencere açık</option><option value="window-closed">Pencere kapalı</option></>}
+          <option value="unknown">Bilinmiyor</option>
+        </select>
+      </label>
+      <label>Sıralama
+        <select value={sortNewest ? 'newest' : 'oldest'} onChange={(event) => setSortNewest(event.target.value === 'newest')}>
+          <option value="newest">En yeni</option><option value="oldest">En eski</option>
+        </select>
+      </label>
+    </div>
+    {!visible.length ? <div className="muted pad">Seçili filtrelere uygun ölçüm yok.</div> :
+      <TableWrap><table className="sensor-table">
+        <thead><tr><th>Zaman</th><th>Gaz ham</th><th>Gaz filtreli</th><th>°C</th><th>Nem</th><th>Alarm</th><th>Aktüatör</th></tr></thead>
+        <tbody>{visible.map((row) => {
+          const alarm = levelOfRow(row)
+          const actuator = actuatorOfRow(row, dev)
+          const actuatorLabel = {
+            'fan-on': 'Fan açık', 'fan-off': 'Fan kapalı', 'window-open': 'Pencere açık',
+            'window-closed': 'Pencere kapalı', unknown: '—',
+          }[actuator]
+          return <tr
+            key={row.id || row.ts}
+            className={selectedTs === row.ts ? 'selected-row' : ''}
+            onClick={() => onSelect(row.ts)}
+            title="Grafikte işaretlemek için tıklayın"
+          >
+            <td data-label="Zaman">{fmtTime(row.ts, true)}</td>
+            <td data-label="Gaz ham">{row.raw == null ? '—' : Math.round(row.raw)}</td>
+            <td data-label="Gaz filtreli">{row.filt == null ? '—' : Math.round(row.filt)}</td>
+            <td data-label="°C">{row.temp_c == null ? '—' : `${Number(row.temp_c).toFixed(1)}°C`}</td>
+            <td data-label="Nem">{row.rh == null ? '—' : `${Number(row.rh).toFixed(1)}%`}</td>
+            <td data-label="Alarm"><span className={`level-text lv-${alarm}`}>{LEVEL[alarm]?.label || 'Belirsiz'}</span></td>
+            <td data-label="Aktüatör">{actuatorLabel}</td>
+          </tr>
+        })}</tbody>
+      </table></TableWrap>
+    }
+    <div className="table-pagination">
+      <span className="muted">{filtered.length} kayıt · Sayfa {safePage}/{pageCount}</span>
+      <div className="inline">
+        <button className="btn ghost small" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>Önceki</button>
+        <button className="btn ghost small" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>Sonraki</button>
+      </div>
+    </div>
+  </section>
+}
 
 function LatencyView({ series, rows, setRange }) {
   const [showHelp, setShowHelp] = useState(false)
+  const exportLatency = () => {
+    const columns = ['Sunucu zamanı','Ornek','Ornek-HTTP ms','Onceki HTTP RTT ms','Aktuator ms','Aktuator ornek','Merkez kuyrugu ms','MQTT-sunucu ms','Merkez-sunucu ms','Toplam tahmin sn']
+    const detail = rows.filter((row) => row.diag).slice(-500).reverse()
+    const csv = [columns.join(','), ...detail.map((row) => [
+      fmtTime(row.diag.server_rx_epoch_ms, true), row.diag.sample_seq ?? '', row.diag.sample_to_http_ms ?? '',
+      row.diag.previous_http_rtt_ms ?? '', row.diag.act_delay_ms ?? '', row.diag.act_sample_seq ?? '',
+      row.diag.center_queue_ms ?? '', row.diag.mqtt_to_server_ms ?? '', row.diag.center_to_server_ms ?? '',
+      row.diag.estimated_sample_to_server_ms == null ? '' : (row.diag.estimated_sample_to_server_ms / 1000).toFixed(3),
+    ].map((value) => `"${String(value).replaceAll('"', '""')}"`).join(','))].join('\n')
+    const url = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `gassentinel-gecikme-${new Date().toISOString().slice(0, 10)}.csv`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
   if (!series) return <div className="muted pad">Ölçümler yükleniyor…</div>
   if (series.resolution !== 'raw') return <div className="muted pad">Tekil test kayıtları için <button className="btn ghost small" onClick={() => setRange('1h')}>Son 1 saati göster</button></div>
   return <>
     <div className="row">
       <h2 className="card-title">Otomatik test kayıtları</h2>
-      <button type="button" className="btn ghost small" aria-label="Gecikme ölçümlerini açıkla" aria-expanded={showHelp}
-        onClick={() => setShowHelp((value) => !value)}>ⓘ Açıklama</button>
+      <div className="inline">
+        <button className="btn ghost small" onClick={exportLatency}>CSV dışa aktar</button>
+        <button type="button" className="btn ghost small" aria-label="Gecikme ölçümlerini açıkla" aria-expanded={showHelp}
+          onClick={() => setShowHelp((value) => !value)}>ⓘ Açıklama</button>
+      </div>
     </div>
     {showHelp && <div className="hint" role="note">
       <p><b>Örnek → HTTP:</b> Oda kartının sensörü okuması ile merkeze HTTP isteğini başlatması arasındaki süre.</p>
@@ -240,7 +437,7 @@ function LatencyView({ series, rows, setRange }) {
       })}</tbody>
     </table></TableWrap>
     <TableWrap><table><thead><tr><th>Sunucu zamanı</th><th>Örnek #</th><th>Örnek → HTTP</th><th>Önceki HTTP RTT</th><th>Aktüatör (tetikleyen #)</th><th>Merkez kuyruğu</th><th>MQTT → sunucu</th><th>Merkez → sunucu</th><th>Toplam tahmin (sn)</th></tr></thead>
-      <tbody>{rows.filter((r) => r.diag).slice(-30).reverse().map((r) => <tr key={r.id}>
+      <tbody>{rows.filter((r) => r.diag).slice(-100).reverse().map((r) => <tr key={r.id}>
         <td>{fmtTime(r.diag.server_rx_epoch_ms, true)}</td><td>{r.diag.sample_seq ?? '—'}</td>
         {['sample_to_http_ms', 'previous_http_rtt_ms', 'act_delay_ms', 'center_queue_ms', 'mqtt_to_server_ms', 'center_to_server_ms'].map((k) =>
           <td key={k}>{r.diag[k] == null ? '—' : `${r.diag[k]} ms${k === 'act_delay_ms' ? ` (#${r.diag.act_sample_seq})` : ''}`}</td>)}

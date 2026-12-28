@@ -171,7 +171,7 @@ function Shell({ user, onLogout }) {
           ) : active === 'dash' ? (
             <Dashboard live={live} now={now} rooms={rooms} />
           ) : active === 'history' ? (
-            <History rooms={rooms} isAdmin={isAdmin} />
+            <History rooms={rooms} isAdmin={isAdmin} live={live} now={now} />
           ) : (
             <Admin live={live} user={user} now={now} />
           )}
