@@ -36,3 +36,16 @@ Wi-Fi ve MQTT parolaları kodda değil, her klasördeki `secrets.h` dosyasındad
 İlk kurulumda her klasörde `secrets.example.h` dosyasını `secrets.h` adıyla kopyalayıp değerleri yazın. `secrets.h` yoksa derleme "secrets.h yok" hatasıyla durur.
 
 Eski parolalar GitHub geçmişinde göründüğü için değiştirilmelidir.
+
+## Otomatik tanılama ve kesmeler
+
+- Merkez GPIO26 (boya) ve GPIO25 (kaynak) butonlarının FALLING kesmeleri yalnızca bayrak yazar. 50 ms debounce, RFID yetkisi ve servo kontrolü ana döngüdedir.
+- Kaynak ESP32, Arduino-ESP32 çekirdeği 3.x ile 1 Hz donanım zamanlayıcısı kullanır. ISR saniye sayacını artırır; maruziyet ve buzzer kararı ana döngüde alınır. Eski 2.x çekirdeğinin zamanlayıcı API'si bu kodla uyumlu değildir.
+- Oda telemetrisi `sample_seq` ve `sample_ms` (kart açılışından beri ms) içerir. Merkez `center_rx_ms` ve geçerli NTP zamanı varsa `center_rx_epoch_ms` ekler. Sunucu `server_rx_epoch_ms` kaydeder ve geçerli eşzamanlı zamanlardan `center_to_server_ms` hesaplar. Bu süre çevrimdışı kuyruk beklemesini de kapsar.
+- Odanın `ms` değeri de varsa sunucu `sample_latest_epoch_ms` hesaplar: örneklemenin gerçekleşmiş olabileceği **en geç** an. Yerel Wi-Fi taşıma süresi bu tahminde bilinmediğinden kesin ölçüm saati değildir.
+- Odalar seri porta örnekleme→HTTP başlatma ve HTTP gidiş dönüş sürelerini yazar. İki ayrı cihazın `millis()` değerleri birbirinden çıkarılmaz. NTP yoksa `time_valid=false` ve merkez→sunucu gecikmesi boş olur.
+- Bir sonraki pakette önceki isteğin `last_http_rtt_ms` değeri gider; sunucu bunu `previous_http_rtt_ms` olarak saklar. Aynı karttaki örnekleme→gönderme süresi `sample_to_http_ms` olarak kaydedilir. İlk paketteki RTT 0'dır.
+- Komut yanıtında `center_rx_ms`, `room_http_rtt_ms` ve `room_apply_ms` vardır. Sunucu `commands/{id}` altında komut oluşturma→yanıt alma `end_to_end_ms` değerini otomatik tutar. `room_apply_ms` oda kartının uptime değeridir; başka cihazın saatiyle çıkarılmaz.
+- Merkezi yerel ağdan `GET http://192.168.4.1/metrics` ile son örnek numaraları, merkeze varış uptime değerleri ve çevrimdışı kuyruk boyutu görülebilir. Sunucuda `diagnostics/telemetry/{oda}` en son iletim ölçümünü tutar; `readings/{oda}` ise her örneğin `diag` alanını saklar.
+
+Bu ölçümler sahada denendiğinde rapordaki sonuç tablosuna gerçek dağılım (ortanca, p95, kayıp sayısı) yazılmalıdır; yazılım eklenmesi tek başına bir başarı ölçümü değildir. Gaz değerleri sensör kalibrasyonu yapılmadan ppm değildir.

@@ -13,6 +13,8 @@
 #include <SPI.h>
 #include <MFRC522.h>
 #include <ESP32Servo.h>
+#include <time.h>
+#include <sys/time.h>
 
 // BULGUR V4 - MERKEZ / ESP32 WROOM-32
 // WiFi: AP+STA. Yerel Bulgur agi HER ZAMAN acik kalir.
@@ -99,13 +101,31 @@ IPAddress paintNodeIp, weldNodeIp;
 int centralConfigVer = 0;
 String cardsConfig = "";
 
-struct Button {
-  uint8_t pin;
-  bool raw = HIGH;
-  bool stable = HIGH;
-  unsigned long changedAt = 0;
-};
-Button paintBtn{BTN_PAINT}, weldBtn{BTN_WELD};
+// ISR yalnizca olayi isaretler; RFID, HTTP ve servo islemleri loop'ta yapilir.
+volatile bool paintEdge = false, weldEdge = false;
+portMUX_TYPE buttonMux = portMUX_INITIALIZER_UNLOCKED;
+uint32_t lastPaintPress = 0, lastWeldPress = 0;
+void IRAM_ATTR onPaintButton() { portENTER_CRITICAL_ISR(&buttonMux); paintEdge = true; portEXIT_CRITICAL_ISR(&buttonMux); }
+void IRAM_ATTR onWeldButton()  { portENTER_CRITICAL_ISR(&buttonMux); weldEdge = true; portEXIT_CRITICAL_ISR(&buttonMux); }
+
+bool consumeButton(volatile bool& edge, uint32_t& last, uint32_t now) {
+  portENTER_CRITICAL(&buttonMux);
+  bool pending = edge;
+  edge = false;
+  portEXIT_CRITICAL(&buttonMux);
+  // Kisa basma, HTTP/MQTT servis edilirken bitmis olsa bile kaybolmaz.
+  if (!pending || now - last < 50) return false;
+  last = now;
+  return true;
+}
+
+uint64_t epochMs() {
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  return tv.tv_sec > 1600000000 ? (uint64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000 : 0;
+}
+uint32_t lastPaintRx = 0, lastWeldRx = 0;
+uint32_t lastPaintSeq = 0, lastWeldSeq = 0;
 
 enum DoorState {
   DOOR_IDLE_CLOSED,
@@ -360,10 +380,14 @@ String jsonStringField(const String& json, const char* key) {
   return (q1 >= 0 && q2 > q1) ? json.substring(q1 + 1, q2) : "";
 }
 
-void publishCommandAck(const String& dev, const String& id, const char* status, const char* reason = nullptr) {
+void publishCommandAck(const String& dev, const String& id, const char* status, const char* reason = nullptr,
+                       uint32_t roomRttMs = 0, uint32_t centerRxMs = 0, uint32_t roomApplyMs = 0) {
   String ack = "{\"v\":1,\"dev\":\"" + dev + "\",\"id\":\"" + id +
                "\",\"status\":\"" + status + "\"";
   if (reason && *reason) ack += ",\"reason\":\"" + String(reason) + "\"";
+  if (centerRxMs) ack += ",\"center_rx_ms\":" + String(centerRxMs);
+  if (roomRttMs) ack += ",\"room_http_rtt_ms\":" + String(roomRttMs);
+  if (roomApplyMs) ack += ",\"room_apply_ms\":" + String(roomApplyMs);
   ack += "}";
   sendEvent("fab/v1/" + dev + "/cmd/ack", ack);
 }
@@ -392,6 +416,7 @@ bool postRoomRequest(const IPAddress& ip, const char* path, const String& body, 
 }
 
 void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
+  const uint32_t commandRxMs = millis();
   String topic(topicRaw), body;
   body.reserve(len + 1);
   for (unsigned int i = 0; i < len; ++i) body += (char)payload[i];
@@ -446,14 +471,18 @@ void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
   }
 
   String roomReply;
+  const uint32_t txStart = millis();
   if (!postRoomRequest(target, "/command", body, roomReply)) {
-    publishCommandAck(dev, id, "rejected", "room_offline");
+    publishCommandAck(dev, id, "rejected", "room_offline", millis() - txStart, commandRxMs);
     return;
   }
   String status = jsonStringField(roomReply, "status");
   String reason = jsonStringField(roomReply, "reason");
   if (status != "ok" && status != "rejected" && status != "expired") status = "rejected";
-  publishCommandAck(dev, id, status.c_str(), reason.isEmpty() ? nullptr : reason.c_str());
+  const int applyPos = roomReply.indexOf("\"room_apply_ms\"");
+  const uint32_t roomApply = applyPos < 0 ? 0 : (uint32_t)roomReply.substring(roomReply.indexOf(':', applyPos) + 1).toInt();
+  publishCommandAck(dev, id, status.c_str(), reason.isEmpty() ? nullptr : reason.c_str(),
+                    millis() - txStart, commandRxMs, roomApply);
 }
 
 void ensureMqtt(unsigned long now) {
@@ -480,15 +509,6 @@ String readUid() {
     uid += String(reader.uid.uidByte[i], HEX);
   }
   uid.toUpperCase(); return uid;
-}
-
-bool pressed(Button& b, unsigned long now) {
-  bool r = digitalRead(b.pin);
-  if (r != b.raw) { b.raw = r; b.changedAt = now; }
-  if (r != b.stable && now - b.changedAt >= 50) {
-    b.stable = r; return r == LOW;
-  }
-  return false;
 }
 
 void handleButton(uint8_t doorNum, DoorController& targetDoor, unsigned long now) {
@@ -553,6 +573,8 @@ String extractRoom(const String& body) {
 }
 
 void handleTelemetry() {
+  const uint32_t received = millis();
+  const uint64_t receivedEpoch = epochMs();
   String body = server.arg("plain");
   if (body.length() < 2 || body.length() > 350 || body[0] != '{' || body[body.length() - 1] != '}') {
     server.send(400, "text/plain", "Gecersiz JSON boyutu/formati"); return;
@@ -562,10 +584,20 @@ void handleTelemetry() {
     server.send(400, "text/plain", "Gecersiz room"); return;
   }
   if (room == "welding-01") room = "weld-01";
+  // Oda uptime degeri farkli saat alanindadir; merkezi gecikme hesabi icin cikarmayin.
+  const int seqAt = body.indexOf("\"sample_seq\"");
+  const uint32_t sampleSeq = seqAt < 0 ? 0 : (uint32_t)body.substring(body.indexOf(':', seqAt) + 1).toInt();
   IPAddress peer = server.client().remoteIP();
-  if (room == "paint-01") paintNodeIp = peer; else weldNodeIp = peer;
+  if (room == "paint-01") { paintNodeIp = peer; lastPaintRx = received; lastPaintSeq = sampleSeq; }
+  else { weldNodeIp = peer; lastWeldRx = received; lastWeldSeq = sampleSeq; }
   String topic = "fab/v1/" + room + "/telemetry";
-  bool accepted = queueEvent(topic, body);
+  // En fazla 350 baytlik oda mesaji, merkezin alis saatini ekleyince de MQTT tamponuna sigar.
+  char epochBuf[24];
+  snprintf(epochBuf, sizeof(epochBuf), "%llu", (unsigned long long)receivedEpoch);
+  String enriched = body.substring(0, body.length() - 1) +
+    ",\"center_rx_ms\":" + String(received) + ",\"center_rx_epoch_ms\":" +
+    (receivedEpoch ? String(epochBuf) : String("null")) + "}";
+  bool accepted = queueEvent(topic, enriched);
   server.send(accepted ? 200 : 507, "text/plain", accepted ? "OK" : "QUEUE_FULL");
   if (accepted) Serial.printf("[NODE] %s %s\n", room.c_str(), body.c_str());
 }
@@ -601,6 +633,8 @@ void handlePaintDoor() {
 void setup() {
   Serial.begin(115200); delay(300);
   pinMode(BTN_PAINT, INPUT_PULLUP); pinMode(BTN_WELD, INPUT_PULLUP);
+  attachInterrupt(digitalPinToInterrupt(BTN_PAINT), onPaintButton, FALLING);
+  attachInterrupt(digitalPinToInterrupt(BTN_WELD), onWeldButton, FALLING);
 
   paintServo.setPeriodHertz(50);
   weldServo.setPeriodHertz(50);
@@ -617,6 +651,7 @@ void setup() {
     if (cfg) { cardsConfig = cfg.readString(); cfg.close(); }
   }
   startNetwork();
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
 
   server.on("/telemetry", HTTP_POST, handleTelemetry);
   server.on("/state", HTTP_POST, handleState);
@@ -625,6 +660,12 @@ void setup() {
   server.on("/health", HTTP_GET, []() {
     String s = "{\"ap\":\"Bulgur\",\"clients\":" + String(WiFi.softAPgetStationNum()) +
        ",\"uplink\":" + String(WiFi.status() == WL_CONNECTED ? "true" : "false") + "}";
+    server.send(200, "application/json", s);
+  });
+  server.on("/metrics", HTTP_GET, []() {
+    String s = "{\"paint_seq\":" + String(lastPaintSeq) + ",\"paint_rx_ms\":" + String(lastPaintRx) +
+      ",\"weld_seq\":" + String(lastWeldSeq) + ",\"weld_rx_ms\":" + String(lastWeldRx) +
+      ",\"queue_bytes\":" + String(LittleFS.exists(QUEUE_FILE) ? LittleFS.open(QUEUE_FILE, FILE_READ).size() : 0) + "}";
     server.send(200, "application/json", s);
   });
   server.begin();
@@ -672,8 +713,8 @@ void loop() {
     reader.PICC_HaltA(); reader.PCD_StopCrypto1();
   }
 
-  if (pressed(paintBtn, now)) handleButton(1, paintDoor, now);
-  if (pressed(weldBtn, now))  handleButton(2, weldDoor, now);
+  if (consumeButton(paintEdge, lastPaintPress, now)) handleButton(1, paintDoor, now);
+  if (consumeButton(weldEdge, lastWeldPress, now)) handleButton(2, weldDoor, now);
 
   updateDoor(paintDoor, now);
   updateDoor(weldDoor, now);

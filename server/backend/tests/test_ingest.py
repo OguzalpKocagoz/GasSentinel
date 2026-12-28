@@ -34,6 +34,36 @@ def test_telemetry_written_and_aggregated(ingest, store):
     assert store.get("devices/central-01/last_seen_ms") == NOW
 
 
+def test_latency_diagnostics_only_compare_synchronized_clocks(ingest, store):
+    msg = Seq().env("paint-01", gas={"raw": 200, "filt": 200},
+                    sample_seq=42, sample_ms=5100, ms=5300, last_http_rtt_ms=120,
+                    center_rx_ms=87500,
+                    center_rx_epoch_ms=NOW - 720)
+    assert send(ingest, "paint-01", "telemetry", msg) == "ok"
+    diag = store.get("diagnostics/telemetry/paint-01")
+    assert diag["sample_seq"] == 42 and diag["center_to_server_ms"] == 720
+    assert diag["sample_latest_epoch_ms"] == NOW - 920
+    assert diag["sample_to_http_ms"] == 200 and diag["previous_http_rtt_ms"] == 120
+    assert diag["server_rx_epoch_ms"] == NOW
+    assert "sample_to_center_ms" not in diag  # iki bagimsiz uptime saati cikarilamaz
+
+    msg = Seq().env("paint-01", gas=200, sample_seq=43,
+                    center_rx_epoch_ms=NOW + 3000)
+    assert send(ingest, "paint-01", "telemetry", msg) == "ok"
+    assert store.get("diagnostics/telemetry/paint-01/time_valid") is False
+
+
+def test_command_ack_stores_delivery_and_room_rtt(ingest, store):
+    store.set("commands/c-123456", {"status": "sent", "created_ms": NOW - 1800})
+    reply = {"v": 1, "dev": "weld-01", "id": "c-123456", "status": "ok",
+             "center_rx_ms": 45800, "room_apply_ms": 91200, "room_http_rtt_ms": 160}
+    assert send(ingest, "weld-01", "cmd/ack", reply) == "ok"
+    saved = store.get("commands/c-123456")
+    assert saved["end_to_end_ms"] == 1800
+    assert saved["room_http_rtt_ms"] == 160
+    assert saved["room_apply_ms"] == 91200
+
+
 def test_event_duplicate_dropped(ingest, store):
     s = Seq()
     msg = s.env("paint-01", type="actuator", target="fan", value=True, cause="auto")

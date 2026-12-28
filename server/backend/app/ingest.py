@@ -207,12 +207,39 @@ class Ingest:
         level = msg.get("level") if msg.get("level") in LEVELS else None
         row = {"ts": ts, "raw": _num(gas.get("raw")), "filt": _num(gas.get("filt")),
                "temp_c": _num(msg.get("temp_c")), "rh": _num(msg.get("rh")), "level": level}
+        # Oda millis() ile merkez millis() farkli acilislara aittir. Sadece ayni
+        # saatin farkini al: NTP senkron merkez alis saati -> sunucu alis saati.
+        center_epoch = _int(msg.get("center_rx_epoch_ms"))
+        delivery_ms = now - center_epoch if center_epoch is not None else None
+        if delivery_ms is not None and not 0 <= delivery_ms <= 86_400_000:
+            delivery_ms = None  # saat kaymasi veya bayat/offline kayit
+        sample_ms = _int(msg.get("sample_ms"))
+        sent_ms = _int(msg.get("ms"))
+        # Merkeze varis anindan kartin yerel ornek-yollama yasini cikararak
+        # ornekleme aninin EN GEC zamanini buluruz; Wi-Fi tasima suresi bilinmez.
+        latest_sample_epoch = (center_epoch - (sent_ms - sample_ms)
+                               if center_epoch is not None and sample_ms is not None
+                               and sent_ms is not None and 0 <= sent_ms - sample_ms <= 86_400_000
+                               else None)
+        send_delay_ms = (sent_ms - sample_ms if sent_ms is not None and sample_ms is not None
+                         and 0 <= sent_ms - sample_ms <= 86_400_000 else None)
+        last_http_rtt_ms = _int(msg.get("last_http_rtt_ms"))
+        if last_http_rtt_ms is not None and not 0 <= last_http_rtt_ms <= 30_000:
+            last_http_rtt_ms = None
+        diag = {"sample_seq": _int(msg.get("sample_seq")), "sample_ms": _int(msg.get("sample_ms")),
+                "center_rx_ms": _int(msg.get("center_rx_ms")), "center_rx_epoch_ms": center_epoch,
+                "server_rx_epoch_ms": now, "center_to_server_ms": delivery_ms,
+                "sample_latest_epoch_ms": latest_sample_epoch,
+                "sample_to_http_ms": send_delay_ms, "previous_http_rtt_ms": last_http_rtt_ms,
+                "time_valid": delivery_ms is not None}
+        row["diag"] = diag
         key = f"{ts_key(ts)}_{_int(msg.get('seq')) or 0}"
         self.store.update({
             f"readings/{dev}/{key}": row,
             f"devices/{dev}/telemetry": row,
             f"devices/{dev}/last_seen_ms": now,
             f"devices/{CENTRAL}/last_seen_ms": now,
+            f"diagnostics/telemetry/{dev}": diag,
         })
         minute = ts // 60000 * 60000
 
@@ -363,6 +390,11 @@ class Ingest:
             if not cur or cur.get("status") not in ("sent", "timeout"):
                 raise _Skip("stale")
             cur.update(status=status, reason=reason, ack_ms=now)
+            created = _int(cur.get("created_ms"))
+            cur["end_to_end_ms"] = now - created if created is not None and 0 <= now - created <= 86_400_000 else None
+            cur["room_http_rtt_ms"] = _int(msg.get("room_http_rtt_ms"))
+            cur["center_rx_ms"] = _int(msg.get("center_rx_ms"))
+            cur["room_apply_ms"] = _int(msg.get("room_apply_ms"))
             return cur
 
         self.store.transaction(f"commands/{cid}", fn)

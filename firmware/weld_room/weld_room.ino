@@ -64,7 +64,16 @@ unsigned long lastSendTime       = 0;
 unsigned long lastOccTime        = 0;
 unsigned long lastHealthTime     = 0;
 unsigned long lastConnectAttempt = 0;
-unsigned long lastExposureTick   = 0;
+hw_timer_t* exposureTimer = nullptr;
+portMUX_TYPE exposureMux = portMUX_INITIALIZER_UNLOCKED;
+volatile uint32_t pendingSeconds = 0;
+void IRAM_ATTR onExposureSecond() {
+  portENTER_CRITICAL_ISR(&exposureMux);
+  if (pendingSeconds < 3600) ++pendingSeconds;
+  portEXIT_CRITICAL_ISR(&exposureMux);
+}
+uint32_t sampleSequence = 0, lastSampleMs = 0;
+uint32_t lastHttpRttMs = 0;
 unsigned long lastBuzzToggle     = 0;
 
 bool centralHealthy = false;
@@ -158,6 +167,8 @@ void updateWindowTargetByEnvironment(float hum, float gas, bool hasGas) {
 }
 
 void sampleSensors(unsigned long now) {
+  lastSampleMs = now;
+  ++sampleSequence;
   lastGas = readGas();
   gasValid = true;
 
@@ -260,13 +271,10 @@ void pollOccupancy() {
 
 // --- MARUZIYET HESABI ---
 void updateExposure(unsigned long now) {
-  if (lastExposureTick == 0) {
-    lastExposureTick = now;
-    return;
-  }
-
-  uint32_t dt = now - lastExposureTick;
-  lastExposureTick = now;
+  portENTER_CRITICAL(&exposureMux);
+  const uint32_t ticks = pendingSeconds;
+  pendingSeconds = 0;
+  portEXIT_CRITICAL(&exposureMux);
 
   if (occupants <= 0) {
     exposureMs = 0;
@@ -274,7 +282,8 @@ void updateExposure(unsigned long now) {
     return;
   }
 
-  if (gasValid && lastGas >= gasLimit) {
+  if (ticks && gasValid && lastGas >= gasLimit) {
+    const uint32_t dt = ticks > UINT32_MAX / 1000 ? UINT32_MAX : ticks * 1000;
     if (UINT32_MAX - exposureMs < dt) {
       exposureMs = UINT32_MAX;
     } else {
@@ -433,11 +442,11 @@ void sendTelemetry(unsigned long now) {
   String tempStr = jsonNumberOrNull(lastTemp);
   String humStr  = jsonNumberOrNull(lastHum);
 
-  char payload[320];
+  char payload[384];
   int len = snprintf(
     payload,
     sizeof(payload),
-    "{\"v\":1,\"dev\":\"%s\",\"room\":\"%s\",\"gas\":{\"raw\":%u,\"filt\":%u},\"temp\":%s,\"hum\":%s,\"occupants\":%d,\"exposureSec\":%lu,\"alarm\":%s,\"window\":%d,\"ms\":%lu}",
+    "{\"v\":1,\"dev\":\"%s\",\"room\":\"%s\",\"gas\":{\"raw\":%u,\"filt\":%u},\"temp\":%s,\"hum\":%s,\"occupants\":%d,\"exposureSec\":%lu,\"alarm\":%s,\"window\":%d,\"ms\":%lu,\"sample_seq\":%lu,\"sample_ms\":%lu,\"last_http_rtt_ms\":%lu}",
     DEV_ID,
     ROOM_ID,
     (unsigned)lastGasRaw,
@@ -448,7 +457,10 @@ void sendTelemetry(unsigned long now) {
     (unsigned long)(exposureMs / 1000),
     exposureAlarm ? "true" : "false",
     windowCurrentDeg,
-    (unsigned long)now
+    (unsigned long)now,
+    (unsigned long)sampleSequence,
+    (unsigned long)lastSampleMs,
+    (unsigned long)lastHttpRttMs
   );
 
   if (len <= 0 || len >= (int)sizeof(payload)) {
@@ -464,7 +476,10 @@ void sendTelemetry(unsigned long now) {
   }
 
   http.addHeader("Content-Type", "application/json");
+  const uint32_t txStart = millis();
   int httpCode = http.POST((uint8_t*)payload, strlen(payload));
+  const uint32_t rtt = millis() - txStart;
+  lastHttpRttMs = rtt;
   String resp = http.getString();
   http.end();
 
@@ -473,6 +488,8 @@ void sendTelemetry(unsigned long now) {
   }
 
   Serial.printf("[KAYNAK-HTTP] Kod=%d Yanit=%s | %s\n", httpCode, resp.c_str(), payload);
+  Serial.printf("[OLCUM] seq=%lu ornekleme->HTTP=%lu ms HTTP_RTT=%lu ms\n",
+    (unsigned long)sampleSequence, (unsigned long)(txStart - lastSampleMs), (unsigned long)rtt);
 }
 
 String commandStringField(const String& json, const char* key) {
@@ -548,7 +565,7 @@ void handleRemoteCommand() {
   } else { status = "rejected"; reason = "unknown_cmd"; }
   String reply = "{\"status\":\"" + String(status) + "\"";
   if (reason) reply += ",\"reason\":\"" + String(reason) + "\"";
-  reply += "}";
+  reply += ",\"room_apply_ms\":" + String(millis()) + "}";
   commandServer.send(200, "application/json", reply);
   publishState();
 }
@@ -683,6 +700,10 @@ void setup() {
   windowServo.setPeriodHertz(50);
   windowServo.attach(SERVO_WINDOW_PIN, 500, 2400);
   windowServo.write(windowCurrentDeg);
+
+  exposureTimer = timerBegin(1000000);  // ESP32 Arduino core 3.x: 1 MHz
+  timerAttachInterrupt(exposureTimer, &onExposureSecond);
+  timerAlarm(exposureTimer, 1000000, true, 0);
 
   WiFi.persistent(false);
   WiFi.setAutoReconnect(true);

@@ -81,6 +81,8 @@ int gasADC = 0;
 float gasPercent = 0;
 
 unsigned long lastSensor = 0;
+uint32_t sampleSequence = 0, lastSampleMs = 0;
+uint32_t lastHttpRttMs = 0;
 unsigned long lastSend = 0;
 unsigned long lastDoorPoll = 0;
 unsigned long lastWifiAttempt = 0;
@@ -238,6 +240,8 @@ int readGasADC() {
 // =======================================
 
 void readSensors() {
+  lastSampleMs = millis();
+  ++sampleSequence;
   gasADC = readGasADC();
   gasPercent = (gasADC / 4095.0f) * 100.0f;
 
@@ -360,6 +364,9 @@ String createPayload(unsigned long now) {
   json += ",";
   json += "\"ms\":";
   json += String(now);
+  json += ",\"sample_seq\":" + String(sampleSequence);
+  json += ",\"sample_ms\":" + String(lastSampleMs);
+  json += ",\"last_http_rtt_ms\":" + String(lastHttpRttMs);
   json += "}";
   return json;
 }
@@ -391,6 +398,7 @@ void sendTelemetry(unsigned long now) {
   client.print("Content-Length: ");
   client.print(payload.length());
   client.print("\r\n\r\n");
+  const uint32_t txStart = millis();
   client.print(payload);
   client.flush();
 
@@ -412,11 +420,14 @@ void sendTelemetry(unsigned long now) {
   }
 
   client.stop();
+  lastHttpRttMs = millis() - txStart;
 
   Serial.print("[HTTP] Kod=");
   Serial.println(statusCode);
   Serial.print("[HTTP] JSON=");
   Serial.println(payload);
+  Serial.printf("[OLCUM] seq=%lu ornekleme->HTTP=%lu ms HTTP_RTT=%lu ms\n",
+    (unsigned long)sampleSequence, (unsigned long)(txStart - lastSampleMs), (unsigned long)(millis() - txStart));
 
   if (statusCode == 200) {
     Serial.println("[NODE] Merkez telemetriyi kabul etti");
@@ -499,7 +510,7 @@ void handleRemoteCommand() {
   } else { status = "rejected"; reason = "unknown_cmd"; }
   String reply = "{\"status\":\"" + String(status) + "\"";
   if (reason) reply += ",\"reason\":\"" + String(reason) + "\"";
-  reply += "}";
+  reply += ",\"room_apply_ms\":" + String(millis()) + "}";
   commandServer.send(200, "application/json", reply);
   publishState();
 }
