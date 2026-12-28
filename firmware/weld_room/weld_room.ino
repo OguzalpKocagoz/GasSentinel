@@ -304,7 +304,7 @@ void updateExposure(unsigned long now) {
 
 // --- LED VE BUZZER KONTROLU ---
 void updateLED() {
-  bool target = alarmLevel == 2 ? ((millis() - alarmStartedMs) / 250) % 2 == 0 : occupants > 0 || alarmLevel == 1;
+  bool target = alarmLevel == 2 ? ((millis() - alarmStartedMs) / 250) % 2 == 0 : occupants > 0;
   if (alarmLevel != 2 && ledMode == MODE_FORCE_ON)  target = true;
   if (alarmLevel != 2 && ledMode == MODE_FORCE_OFF) target = false;
 

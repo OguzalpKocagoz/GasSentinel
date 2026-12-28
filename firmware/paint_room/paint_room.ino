@@ -154,7 +154,7 @@ void updateAlarmOutputs(unsigned long now) {
     hedefLed = false;
   } else {
     // Boya odasinda iceride biri varsa (veya ortam alarmi varsa) LED yanik kalir, kimse yoksa soner
-    hedefLed = paintDoorOpen || alarmLevel == 1;
+    hedefLed = paintDoorOpen;
   }
   setAlarmLed(hedefLed);
 
