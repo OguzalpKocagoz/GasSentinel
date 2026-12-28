@@ -61,6 +61,7 @@ export default function History({ rooms, isAdmin, live, now }) {
   const [refreshing, setRefreshing] = useState(false)
   const [lastUpdated, setLastUpdated] = useState(null)
   const [selectedTs, setSelectedTs] = useState(null)
+  const [allRows, setAllRows] = useState([])
 
   const ms = RANGES.find((r) => r.id === range).ms
   const [span, setSpan] = useState({ from: Date.now() - ms, to: Date.now() })
@@ -261,7 +262,7 @@ export default function History({ rooms, isAdmin, live, now }) {
         {/* key: sekme değişince önceki sekmenin kayıtları yeni tabloya düşmesin */}
         {logTab === 'measurements' ? (
           <SensorTable
-            rows={rows}
+            rows={allRows}
             dev={dev}
             cfg={thr}
             selectedTs={selectedTs}
@@ -271,7 +272,7 @@ export default function History({ rooms, isAdmin, live, now }) {
             }}
           />
         ) : logTab === 'diagnostics' ? (
-          <LatencyView series={series} rows={rows} setRange={setRange} />
+          <LatencyView series={allRows.length ? { resolution: 'raw' } : { resolution: 'raw' }} rows={allRows} setRange={setRange} />
         ) : (
           <ErrorBoundary key={`${logTab}-${tick}`}>
             <LogView
@@ -501,7 +502,7 @@ function LogView({ tab, span, room, personFilter, setPersonFilter, refreshKey })
     const { from, to } = span
     if (tab === 'exposure') {
       let alive = true
-      data.personnelExposure(from, to, room).then((r) => alive && setRows(r)).catch((e) => alive && fail(e))
+      data.personnelExposure(0, Date.now(), room).then((r) => alive && setRows(r)).catch((e) => alive && fail(e))
       return () => { alive = false }
     }
     const w = data.watch

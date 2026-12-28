@@ -96,12 +96,20 @@ function watchByTs(path, from, field, room, cb, onError) {
   return onValue(query(ref(db, path), orderByChild('ts'), startAt(from)), (s) => cb(list(s).reverse()), onError)
 }
 
+function watchAllByTs(path, field, room, limit, cb, onError) {
+  if (room)
+    return onValue(query(ref(db, path), orderByChild(field), equalTo(room), limitToLast(limit)),
+      (s) => cb(list(s).sort((a, b) => (b.ts || 0) - (a.ts || 0))), onError)
+  return onValue(query(ref(db, path), orderByChild('ts'), limitToLast(limit)),
+    (s) => cb(list(s).sort((a, b) => (b.ts || 0) - (a.ts || 0))), onError)
+}
+
 export const watch = {
   events: (from, types, room, cb, onError) =>
-    watchByTs('events', from, 'dev', room, (rows) =>
+    watchAllByTs('events', 'dev', room, 500, (rows) =>
       cb(rows.filter((e) => !types || types.includes(e.type)).map((e) => ({ ...e, data: e.data || {} }))), onError),
-  actuators: (from, room, cb, onError) => watchByTs('actuator_log', from, 'dev', room, cb, onError),
-  access: (from, room, cb, onError) => watchByTs('access_log', from, 'room', room, cb, onError),
+  actuators: (from, room, cb, onError) => watchAllByTs('actuator_log', 'dev', room, 500, cb, onError),
+  access: (from, room, cb, onError) => watchAllByTs('access_log', 'room', room, 500, cb, onError),
   presence: (limit, room, cb, onError) => onValue(presenceQuery(limit, room), (s) => cb(sortPresence(list(s), limit)), onError),
   commands: (limit, cb, onError) =>
     onValue(query(ref(db, 'commands'), orderByChild('created_ms'), limitToLast(limit)), (s) => cb(list(s).reverse()), onError),
@@ -148,4 +156,35 @@ export async function personnelExposure(from, to, room) {
 export async function commands(limit = 200) {
   const snap = await get(query(ref(db, 'commands'), orderByChild('created_ms'), limitToLast(limit)))
   return list(snap).reverse()
+}
+
+export async function allReadings(dev) {
+  const snap = await get(query(ref(db, `readings/${dev}`), orderByKey(), limitToLast(500)))
+  const baseRows = list(snap)
+  let events = []
+  try {
+    const eventSnap = await get(query(ref(db, 'actuator_log'), orderByChild('ts'), limitToLast(1000)))
+    events = list(eventSnap).filter((event) => event.dev === dev)
+      .sort((a, b) => (a.ts || 0) - (b.ts || 0))
+  } catch (_) {
+    events = []
+  }
+  return {
+    resolution: 'raw',
+    rows: baseRows.map((row) => {
+      let actuatorOn = row.diag?.actuator_on
+      if (typeof actuatorOn !== 'boolean') {
+        let last = null
+        for (const event of events) {
+          if ((event.ts || 0) <= (row.ts || 0)) last = event
+          else break
+        }
+        if (last) actuatorOn = dev === 'paint-01' ? !!last.value : Number(last.value) > 0
+      }
+      return {
+        ...row,
+        diag: typeof actuatorOn === 'boolean' ? { ...(row.diag || {}), actuator_on: actuatorOn } : row.diag,
+      }
+    }),
+  }
 }
