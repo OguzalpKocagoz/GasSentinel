@@ -48,7 +48,9 @@ const uint32_t OCC_INTERVAL_MS     = 3000;
 const uint32_t HEALTH_INTERVAL_MS  = 15000;
 const uint32_t RECONNECT_WINDOW_MS = 10000;
 const uint32_t BUZZ_TOGGLE_MS      = 350;
-const uint32_t BUZZ_FREQ_HZ        = 2000;
+const uint32_t WARN_BEEP_MS        = 300;
+const uint32_t WARN_GAP_MS         = 300;
+const uint32_t WARN_CYCLE_MS       = 3000;
 
 DHT dht(PIN_DHT, DHT_TYPE);
 Servo windowServo;
@@ -351,8 +353,13 @@ void updateBuzzer(unsigned long now) {
     return;
   }
 
-  uint32_t phase = now - alarmStartedMs;
-  if (alarmLevel == 1) setBuzzerOutput(phase < 300 || (phase >= 800 && phase < 1100));
+  if (alarmLevel == 1) {
+    uint32_t t = now - alarmStartedMs;
+    uint32_t phase = t % WARN_CYCLE_MS;
+    setBuzzerOutput(phase < WARN_BEEP_MS ||
+                    (phase >= WARN_BEEP_MS + WARN_GAP_MS && phase < 2 * WARN_BEEP_MS + WARN_GAP_MS) ||
+                    (phase >= 2 * WARN_BEEP_MS + 2 * WARN_GAP_MS && phase < 3 * WARN_BEEP_MS + 2 * WARN_GAP_MS));
+  }
   else setBuzzerOutput(false);
 }
 

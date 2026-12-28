@@ -51,6 +51,9 @@ const unsigned long WIFI_RETRY_MS      = 15000;
 const unsigned long STATUS_INTERVAL_MS = 10000;
 const unsigned long GAS_WARMUP_MS      = 120000;
 const unsigned long BUZZ_TOGGLE_MS     = 350;
+const unsigned long WARN_BEEP_MS       = 300;
+const unsigned long WARN_GAP_MS        = 300;
+const unsigned long WARN_CYCLE_MS      = 3000;
 const unsigned long MANUAL_TIMEOUT_MS  = 600000;
 const unsigned int  BUZZ_FREQ_HZ       = 2000;
 
@@ -173,8 +176,12 @@ void updateAlarmOutputs(unsigned long now) {
     return;
   }
 
-  if (alarmLevel == 1) setBuzzerTone(phase < 300 || (phase >= 800 && phase < 1100));
-  else setBuzzerTone(false);
+  if (alarmLevel == 1) {
+    uint32_t t = phase % WARN_CYCLE_MS;
+    setBuzzerTone(t < WARN_BEEP_MS ||
+                  (t >= WARN_BEEP_MS + WARN_GAP_MS && t < 2 * WARN_BEEP_MS + WARN_GAP_MS) ||
+                  (t >= 2 * WARN_BEEP_MS + 2 * WARN_GAP_MS && t < 3 * WARN_BEEP_MS + 2 * WARN_GAP_MS));
+  } else setBuzzerTone(false);
 }
 
 // =======================================

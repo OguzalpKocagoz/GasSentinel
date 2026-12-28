@@ -31,7 +31,7 @@ Manuel mod 10 dakika sonra otomatik moda döner. Tehlike seviyesinde fanı kapat
 
 ## Parolalar
 
-Wi-Fi ve MQTT parolaları kodda değil, her klasördeki `secrets.h` dosyasındadır. Bu dosya `.gitignore`'da olduğu için GitHub'a gönderilmez.
+Wi-Fi ve MQTT parolaları kodda değil, her klasördeki `secrets.h` dosyasında. Bu dosya `.gitignore`'da olduğu için GitHub'a gönderilmez.
 
 İlk kurulumda her klasörde `secrets.example.h` dosyasını `secrets.h` adıyla kopyalayıp değerleri yazın. `secrets.h` yoksa derleme "secrets.h yok" hatasıyla durur.
 
@@ -45,7 +45,7 @@ Eski parolalar GitHub geçmişinde göründüğü için değiştirilmelidir.
 - Odanın `ms` değeri de varsa sunucu `sample_latest_epoch_ms` hesaplar: örneklemenin gerçekleşmiş olabileceği **en geç** an. Yerel Wi-Fi taşıma süresi bu tahminde bilinmediğinden kesin ölçüm saati değildir.
 - Odalar seri porta örnekleme→HTTP başlatma ve HTTP gidiş dönüş sürelerini yazar. İki ayrı cihazın `millis()` değerleri birbirinden çıkarılmaz. NTP yoksa `time_valid=false` ve merkez→sunucu gecikmesi boş olur.
 - Bir sonraki pakette önceki isteğin `last_http_rtt_ms` değeri gider; sunucu bunu `previous_http_rtt_ms` olarak saklar. Aynı karttaki örnekleme→gönderme süresi `sample_to_http_ms` olarak kaydedilir. İlk paketteki RTT 0'dır.
-- Yönetim panelinde nem kapama/uyarı/tehlike eşikleri oda bazında değişir; ayarlar MQTT üzerinden merkeze, yerel HTTP ile odaya gider. Oda `cfg_ver` durumunu yayımladığında panelde uygulama zamanı kaydedilir. Uyarıda havalandırma ve iki kısa bip, tehlikede 0,5 s + 0,5 s + 2,5 s ses döngüsü ve yanıp sönen LED vardır.
+- Yönetim panelinde nem kapama/uyarı/tehlike eşikleri oda bazında değişir; ayarlar MQTT üzerinden merkeze, yerel HTTP ile odaya gider. Oda `cfg_ver` durumunu yayımladığında panelde uygulama zamanı kaydedilir. Uyarıda havalandırma ve üç net 300 ms bip (300 ms aralıkla), tehlikede 0,5 s + 0,5 s + 2,5 s ses döngüsü ve yanıp sönen LED vardır.
 - `act_delay_ms` ilk telemetride olayın tetikleyici `act_sample_seq` değeriyle gösterilir; sonraki örneklerde tekrarlanmaz. Fan için GPIO komutuna, pencere için servo komutunun bitişine kadar geçen süredir. Ayrı olayların süreleri toplamı değildir. Pencere açısı servo komutundan okunur, gerçek mekanik konum için ayrıca geri bildirim sensörü gerekir.
 - Panelin geçmişteki Gecikme testleri sekmesi bu değerleri gösterir. Geçmiş bölümünde kayıt sayısı, ortanca, p95 ve en yüksek süre otomatik hesaplanır; CSV rapora kopyalanabilecek ölçüm satırlarını içerir. `estimated_sample_to_server_ms`, örnekleme→HTTP + **önceki** HTTP RTT/2 + merkez→sunucu toplamıdır; önceki RTT güncel paketin ağ süresini doğrudan ölçmez. Bu istatistikler sadece sunucuya ulaşmış örnekleri kapsar, kayıp oranı değildir.
 - Komut yanıtında `center_rx_ms`, varsa `center_rx_epoch_ms`, `room_http_rtt_ms` ve `room_apply_ms` vardır. Sunucu `commands/{id}` altında komut oluşturma→merkeze ulaşma, oda HTTP gidiş dönüşü, merkez→yanıt ve toplam süreyi otomatik tutar. Saat eşzamanı yoksa ilk/son aşama boş görünür. `room_apply_ms` oda kartının uptime değeridir; başka cihazın saatiyle çıkarılmaz.
