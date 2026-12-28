@@ -149,6 +149,11 @@ bool isThreeBeepPattern(unsigned long now) {
          (phase >= 2 * (WARN_BEEP_MS + WARN_GAP_MS) && phase < 2 * (WARN_BEEP_MS + WARN_GAP_MS) + WARN_BEEP_MS);
 }
 
+bool isDangerPattern(unsigned long now) {
+  uint32_t phase = (now - alarmStartedMs) % 5000;
+  return phase < 500 || (phase >= 1000 && phase < 1500) || (phase >= 2000 && phase < 4500);
+}
+
 void updateAlarmOutputs(unsigned long now) {
   alarmLevel = gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh) ? 2 :
                (gasAlarm || humAlarm ? 1 : 0);
@@ -169,7 +174,7 @@ void updateAlarmOutputs(unsigned long now) {
   setAlarmLed(hedefLed);
 
   if (alarmLevel == 2) {
-    setBuzzerTone(isThreeBeepPattern(now));
+    setBuzzerTone(isDangerPattern(now));
     return;
   }
   if (buzzMode == ACT_ON) {
