@@ -8,13 +8,11 @@
 #include <WebServer.h>
 #include <DHT.h>
 
-// =======================================
-// BULGUR - BOYA ODASI
-// Raspberry Pi Pico W
+// GAS SENTINEL - BOYA ODASI / RASPBERRY PI PICO W
 // Arduino-Pico (Earle Philhower)
-// =======================================
 
-// MERKEZ ESP32 AGI
+
+// --- AG VE CIHAZ KIMLIGI ---
 const char* AP_SSID = SECRET_AP_SSID;
 const char* AP_PASS = SECRET_AP_PASS;
 
@@ -24,7 +22,7 @@ const uint16_t CENTRAL_PORT = 80;
 const char* DEV_ID  = "room-picow-01";
 const char* ROOM_ID = "paint-01";
 
-// PINLER
+// --- SENSOR VE AKTUATOR PINLERI ---
 const uint8_t PIN_FAN     = 15;
 const uint8_t PIN_DHT     = 26;
 const uint8_t PIN_GAS_ADC = 27;
@@ -35,18 +33,18 @@ const uint8_t PIN_GAS_ADC = 27;
 DHT dht(PIN_DHT, DHT22);
 WebServer commandServer(80);
 
-// NEM ESİKLERİ
+// --- NEM ESIKLERI ---
 float humOpenTh = 60.0f, humCloseTh = 52.0f, humDangerTh = 80.0f;
 
-// GAZ ESİKLERİ - HAM ADC
+// --- GAZ ESIKLERI (HAM ADC) ---
 int gasOnAdc  = 1500;
 int gasOffAdc = 1350;
 int gasDangerAdc = 2500;
 
-// ZAMANLAMA
+// --- ZAMANLAMA AYARLARI ---
 const unsigned long SENSOR_INTERVAL_MS = 3000;
 const unsigned long SEND_INTERVAL_MS   = 5000;
-const unsigned long DOOR_POLL_MS       = 5000;
+const unsigned long OCC_INTERVAL_MS    = 3000;
 const unsigned long WIFI_RETRY_MS      = 10000;
 const unsigned long STATUS_INTERVAL_MS = 10000;
 const unsigned long GAS_WARMUP_MS      = 120000;
@@ -63,7 +61,7 @@ enum ActMode {
   ACT_OFF
 };
 
-// DURUM
+// --- SENSOR, PERSONEL VE KONTROL DURUMLARI ---
 bool fanAcik = false;
 bool otomatikMod = true;
 bool gasAlarm = false;
@@ -86,7 +84,7 @@ unsigned long lastSensor = 0;
 uint32_t sampleSequence = 0, lastSampleMs = 0;
 uint32_t lastHttpRttMs = 0;
 unsigned long lastSend = 0;
-unsigned long lastDoorPoll = 0;
+unsigned long lastOccTime = 0;
 unsigned long lastWifiAttempt = 0;
 unsigned long lastStatus = 0;
 unsigned long lastAlive = 0;
@@ -112,9 +110,7 @@ const char* resetReasonName() {
   }
 }
 
-// =======================================
-// FAN, LED VE BUZZER
-// =======================================
+// --- FAN, LED VE BUZZER KONTROLU ---
 
 void setFan(bool ac) {
   if (fanAcik == ac) return;
@@ -168,8 +164,12 @@ bool isDangerPattern(unsigned long now) {
   return phase < 500 || (phase >= 1000 && phase < 1500) || (phase >= 2000 && phase < 4500);
 }
 
+bool dangerActive() {
+  return gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh);
+}
+
 void updateAlarmOutputs(unsigned long now) {
-  alarmLevel = gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh) ? 2 :
+  alarmLevel = dangerActive() ? 2 :
                (gasAlarm || humAlarm ? 1 : 0);
   if (alarmLevel != previousAlarmLevel) { alarmStartedMs = now; previousAlarmLevel = alarmLevel; }
   uint32_t phase = now - alarmStartedMs;
@@ -206,11 +206,9 @@ void updateAlarmOutputs(unsigned long now) {
   } else setBuzzerTone(false);
 }
 
-// =======================================
-// MERKEZDEN BOYA ODASI DOLULUK DURUMU
-// =======================================
+// --- MERKEZDEN KISI BILGISI ---
 
-void pollPaintDoor() {
+void pollOccupancy() {
   if (manualDoorOverride) return;
   if (WiFi.status() != WL_CONNECTED) {
     return;
@@ -224,7 +222,7 @@ void pollPaintDoor() {
     return;
   }
 
-  client.print("GET /paint-door HTTP/1.1\r\n");
+  client.print("GET /occupancy?room=paint-01 HTTP/1.1\r\n");
   client.print("Host: 192.168.4.1\r\n");
   client.print("Connection: close\r\n\r\n");
   client.flush();
@@ -244,18 +242,18 @@ void pollPaintDoor() {
   String body = (bodyIdx >= 0) ? raw.substring(bodyIdx + 4) : raw;
   body.trim();
 
-  Serial.printf("[BOYA-KAPI] Yanit='%s'\n", body.c_str());
-
-  if (body == "1" || body == "true" || body == "OPEN") {
-    paintDoorOpen = true;
-  } else if (body == "0" || body == "false" || body == "CLOSED") {
-    paintDoorOpen = false;
+  bool validCount = body.length() > 0;
+  for (size_t i = 0; i < body.length(); ++i) {
+    if (!isDigit(body[i])) validCount = false;
+  }
+  if (validCount) {
+    paintDoorOpen = body.toInt() > 0;
+  } else {
+    Serial.printf("[BOYA-PERSONEL] Beklenmeyen doluluk yaniti: %s\n", body.c_str());
   }
 }
 
-// =======================================
-// GAZ OKUMA
-// =======================================
+// --- SENSOR OKUMA ---
 
 int readGasADC() {
   unsigned long toplam = 0;
@@ -268,9 +266,7 @@ int readGasADC() {
   return toplam / 16;
 }
 
-// =======================================
-// SENSORLER VE OTOMATIK KONTROL
-// =======================================
+// --- SENSORLER VE OTOMATIK KONTROL ---
 
 void readSensors() {
   lastSampleMs = millis();
@@ -304,7 +300,7 @@ void readSensors() {
     }
   }
 
-  if (otomatikMod) {
+  if (otomatikMod || dangerActive()) {
     setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
   }
 
@@ -318,9 +314,7 @@ void readSensors() {
   );
 }
 
-// =======================================
-// WIFI
-// =======================================
+// --- WIFI VE TELEMETRI ---
 
 void ensureWiFi(unsigned long now) {
   if (WiFi.status() == WL_CONNECTED) {
@@ -344,9 +338,7 @@ void ensureWiFi(unsigned long now) {
   }
 }
 
-// =======================================
-// JSON TELEMETRI
-// =======================================
+// --- TELEMETRI VERISI ---
 
 String jsonNumber(float value, int digits) {
   if (isnan(value) || isinf(value)) {
@@ -392,9 +384,7 @@ String createPayload(unsigned long now) {
   return json;
 }
 
-// =======================================
-// MERKEZE HTTP POST
-// =======================================
+// --- MERKEZE HTTP ILETISIMI ---
 
 void sendTelemetry(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED) {
@@ -512,12 +502,12 @@ void handleRemoteCommand() {
   if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
     otomatikMod = mode == "auto";
     manualUntil = otomatikMod ? 0 : millis() + MANUAL_TIMEOUT_MS;
-    if (otomatikMod) setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
+    if (otomatikMod || dangerActive()) setFan(gasAlarm || humAlarm || dangerActive());
   } else if (cmd == "set_fan") {
     bool on = false;
     if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
     else if (otomatikMod) { status = "rejected"; reason = "auto_mode"; }
-    else if (!on && gasADC >= gasDangerAdc) { status = "rejected"; reason = "danger_lock"; }
+    else if (!on && dangerActive()) { status = "rejected"; reason = "danger_lock"; }
     else setFan(on);
   } else if (cmd == "set_led" || cmd == "set_buzzer") {
     bool on = false;
@@ -553,9 +543,7 @@ void handleRemoteConfig() {
   publishState();
 }
 
-// =======================================
-// SERI PORT KOMUTLARI
-// =======================================
+// --- SERI KOMUTLAR ---
 
 void handleSerial() {
   if (!Serial.available()) return;
@@ -569,20 +557,26 @@ void handleSerial() {
     ledMode = ACT_AUTO;
     buzzMode = ACT_AUTO;
     manualDoorOverride = false;
-    pollPaintDoor();
+    pollOccupancy();
     setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
     updateAlarmOutputs(millis());
     Serial.println("[BOYA-MOD] OTOMATIK");
 
   } else if (komut == "AC") {
     otomatikMod = false;
+    manualUntil = millis() + MANUAL_TIMEOUT_MS;
     setFan(true);
     Serial.println("[BOYA-MOD] MANUEL FAN ACIK");
 
   } else if (komut == "KAPAT") {
-    otomatikMod = false;
-    setFan(false);
-    Serial.println("[BOYA-MOD] MANUEL FAN KAPALI");
+    if (dangerActive()) {
+      Serial.println("[BOYA-MOD] Tehlikede fan kapatilamaz");
+    } else {
+      otomatikMod = false;
+      manualUntil = millis() + MANUAL_TIMEOUT_MS;
+      setFan(false);
+      Serial.println("[BOYA-MOD] MANUEL FAN KAPALI");
+    }
 
   } else if (komut == "LED AC") {
     ledMode = ACT_ON;
@@ -631,7 +625,7 @@ void handleSerial() {
   } else if (komut == "KAPI AUTO") {
     manualDoorOverride = false;
     ledMode = ACT_AUTO;
-    pollPaintDoor();
+    pollOccupancy();
     updateAlarmOutputs(millis());
     Serial.println("[BOYA-KAPI] Merkezden okuma moduna donuldu");
 
@@ -649,9 +643,7 @@ void handleSerial() {
   }
 }
 
-// =======================================
-// SETUP
-// =======================================
+// --- KURULUM ---
 
 void setup() {
   Serial.begin(115200);
@@ -685,9 +677,7 @@ void setup() {
   commandServer.begin();
 }
 
-// =======================================
-// LOOP
-// =======================================
+// --- ANA DONGU ---
 
 void loop() {
   unsigned long now = millis();
@@ -712,10 +702,10 @@ void loop() {
 
   ensureWiFi(now);
 
-  if (lastDoorPoll == 0 ||
-      now - lastDoorPoll >= DOOR_POLL_MS) {
-    lastDoorPoll = now;
-    pollPaintDoor();
+  if (lastOccTime == 0 ||
+      now - lastOccTime >= OCC_INTERVAL_MS) {
+    lastOccTime = now;
+    pollOccupancy();
   }
 
   updateAlarmOutputs(now);

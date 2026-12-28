@@ -6,6 +6,13 @@ Bu üç firmware aynı protokol sürümünü kullanır:
 - `paint_room/paint_room.ino`: Raspberry Pi Pico W boya odası, fan ve sensörler.
 - `weld_room/weld_room.ino`: ESP32 kaynak odası, pencere servosu ve sensörler.
 
+Üç `.ino` dosyası ayrı tutulur. Bölüm başlıkları `// --- BASLIK ---` biçimindedir;
+oda kimlikleri her yerde `paint-01` ve `weld-01` olarak yazılır. İki oda
+personel sayısını merkezdeki `/occupancy?room=...` adresinden alır, aynı
+uyarı/tehlike ses desenlerini kullanır ve tehlike varken fanı kapatma veya
+pencereyi kapatma isteğini reddeder. Tehlike, manuel kontrolü de geçersiz kılar.
+Merkez eski `welding-01` telemetri ve durum mesajlarını okumaya devam eder.
+
 ## Yükleme sırası
 
 1. Oda kartlarına kendi dosyalarını yükleyin.

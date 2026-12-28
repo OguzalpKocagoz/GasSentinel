@@ -11,13 +11,16 @@
 #include <ESP32Servo.h>
 #include <math.h>
 
-// KAYNAK ODASI ESP32 - BULGUR YEREL AGINA BAGLANIP TELEMETRI GONDERIR
+// GAS SENTINEL - KAYNAK ODASI / ESP32
+// Merkezin yerel agina baglanip telemetri gonderir.
+
+// --- AG VE CIHAZ KIMLIGI ---
 const char* AP_SSID = SECRET_AP_SSID;
 const char* AP_PASS = SECRET_AP_PASS;
 
 const char* HEALTH_URL    = "http://192.168.4.1/health";
 const char* TELEMETRY_URL = "http://192.168.4.1/telemetry";
-const char* OCCUPANCY_URL = "http://192.168.4.1/occupancy";
+const char* OCCUPANCY_URL = "http://192.168.4.1/occupancy?room=weld-01";
 
 const char* DEV_ID  = "room-esp32-02";
 const char* ROOM_ID = "weld-01";
@@ -86,7 +89,7 @@ unsigned long telemetryIntervalMs = SEND_INTERVAL_MS;
 uint16_t dangerRaw = 2500;
 int cfgVer = 0;
 
-// --- SENSOR & PERSONEL & MARUZIYET DURUMLARI ---
+// --- SENSOR, PERSONEL VE KONTROL DURUMLARI ---
 float lastGas  = 0.0f;
 uint16_t lastGasRaw = 0;
 float lastTemp = NAN;
@@ -192,7 +195,7 @@ void sampleSensors(unsigned long now) {
                 lastGas, lastTemp, lastHum, (unsigned long)now);
 }
 
-// --- MERKEZDEN KISI BILGISI (LED KAYNAGI) ---
+// --- MERKEZDEN KISI BILGISI ---
 bool parseOccupancyResponse(const String& raw, int& outCount) {
   String s = raw;
   s.trim();
@@ -347,8 +350,13 @@ bool isDangerPattern(unsigned long now) {
   return phase < 500 || (phase >= 1000 && phase < 1500) || (phase >= 2000 && phase < 4500);
 }
 
+bool dangerActive() {
+  return exposureAlarm || lastGasRaw >= dangerRaw ||
+         (!isnan(lastHum) && lastHum >= humDangerTh);
+}
+
 void updateBuzzer(unsigned long now) {
-  alarmLevel = (lastGasRaw >= dangerRaw || (!isnan(lastHum) && lastHum >= humDangerTh) || exposureAlarm) ? 2 :
+  alarmLevel = dangerActive() ? 2 :
                ((gasValid && lastGas >= gasLimit) || (!isnan(lastHum) && lastHum >= humOpenTh) ? 1 : 0);
   if (alarmLevel != previousAlarmLevel) { previousAlarmLevel = alarmLevel; alarmStartedMs = now; }
   if (alarmLevel == 2) {
@@ -392,7 +400,7 @@ void stepWindowServo(unsigned long now) {
   }
 }
 
-// --- WIFI & TELEMETRI ---
+// --- WIFI VE TELEMETRI ---
 void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
   switch (event) {
     case ARDUINO_EVENT_WIFI_STA_CONNECTED:
@@ -577,16 +585,19 @@ void handleRemoteCommand() {
   if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
     remoteManual = mode == "manual";
     remoteManualUntil = remoteManual ? millis() + MANUAL_TIMEOUT_MS : 0;
-    windowMode = remoteManual ? MODE_FORCE_OFF : MODE_AUTO;
+    // Manuel moda gecis mevcut pencere konumunu korur; alarm sirasinda kapatmaz.
+    windowMode = remoteManual
+      ? (windowTargetDeg == WINDOW_OPEN_DEG ? MODE_FORCE_ON : MODE_FORCE_OFF)
+      : MODE_AUTO;
     if (!remoteManual) updateWindowTargetByEnvironment(lastHum, lastGas, gasValid);
   } else if (cmd == "set_window") {
     int deg = -1;
     if (!commandIntField(body, "deg", deg) || (deg != 0 && deg != 90)) { status = "rejected"; reason = "bad_args"; }
     else if (!remoteManual) { status = "rejected"; reason = "auto_mode"; }
-    else if (deg == 0 && (exposureAlarm || lastGasRaw >= dangerRaw)) { status = "rejected"; reason = "danger_lock"; }
+    else if (deg == 0 && dangerActive()) { status = "rejected"; reason = "danger_lock"; }
     else {
       windowMode = deg == 90 ? MODE_FORCE_ON : MODE_FORCE_OFF;
-    windowTargetDeg = deg == 90 ? WINDOW_OPEN_DEG : WINDOW_CLOSED_DEG;
+      windowTargetDeg = deg == 90 ? WINDOW_OPEN_DEG : WINDOW_CLOSED_DEG;
       windowTriggerMs = millis(); windowTriggerSeq = 0; windowCompletedSeq = 0;
     }
   } else if (cmd == "set_led" || cmd == "set_buzzer") {
@@ -678,8 +689,12 @@ void handleSerial() {
     windowMode = MODE_FORCE_ON;
     windowTargetDeg = WINDOW_OPEN_DEG;
   } else if (cmd == "PENCERE KAPAT") {
-    windowMode = MODE_FORCE_OFF;
-    windowTargetDeg = WINDOW_CLOSED_DEG;
+    if (dangerActive()) {
+      Serial.println("[KAYNAK-PENCERE] Tehlikede pencere kapatilamaz");
+    } else {
+      windowMode = MODE_FORCE_OFF;
+      windowTargetDeg = WINDOW_CLOSED_DEG;
+    }
   } else if (cmd == "PENCERE AUTO") {
     windowMode = MODE_AUTO;
     updateWindowTargetByEnvironment(lastHum, lastGas, gasValid);
@@ -719,6 +734,7 @@ void handleSerial() {
   updateBuzzer(millis());
 }
 
+// --- KURULUM ---
 void setup() {
   Serial.begin(115200);
   Serial.setTimeout(50);
@@ -756,6 +772,7 @@ void setup() {
   Serial.println("[KAYNAK ODASI] Hazir (LED=21, BUZZER=19, SERVO=18, GAS=34, DHT=4)");
 }
 
+// --- ANA DONGU ---
 void loop() {
   unsigned long now = millis();
 
@@ -784,6 +801,8 @@ void loop() {
   updateExposure(now);
   updateBuzzer(now);
   updateLED();
+  // Manuel komutlar tehlike durumundaki yerel guvenlik kararini bastiramaz.
+  if (dangerActive()) windowTargetDeg = WINDOW_OPEN_DEG;
   stepWindowServo(now);
 
   now = millis();

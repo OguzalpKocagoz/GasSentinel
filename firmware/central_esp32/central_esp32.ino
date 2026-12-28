@@ -17,10 +17,11 @@
 #include <sys/time.h>
 #include "door_types.h"
 
-// BULGUR V4 - MERKEZ / ESP32 WROOM-32
+// GAS SENTINEL - MERKEZ / ESP32 WROOM-32
 // WiFi: AP+STA. Yerel Bulgur agi HER ZAMAN acik kalir.
 // Internet: Mete. Bulut MQTT sadece Mete bagliyken kullanilir.
 
+// --- AG VE CIHAZ KIMLIGI ---
 const char* UPLINK_SSID = SECRET_UPLINK_SSID;
 const char* UPLINK_PASS = SECRET_UPLINK_PASS;
 const char* LOCAL_SSID = SECRET_LOCAL_SSID;
@@ -82,6 +83,7 @@ const uint32_t QUEUE_FLUSH_MS     = 1000;
 const size_t   QUEUE_LIMIT_BYTES  = 65536;
 const size_t   MAX_OCCUPANTS      = 32;
 
+// --- AYGIT VE KONTROL DURUMLARI ---
 WebServer server(80);
 WiFiClientSecure tls;
 PubSubClient mqtt(tls);
@@ -131,15 +133,16 @@ uint32_t lastPaintRx = 0, lastWeldRx = 0;
 uint32_t lastPaintSeq = 0, lastWeldSeq = 0;
 
 DoorController paintDoor{paintServo, "paint-01", PAINT_CLOSED_DEG, PAINT_OPEN_DEG, PAINT_CLOSED_DEG};
-DoorController weldDoor{weldServo,  "welding-01", WELD_CLOSED_DEG, WELD_OPEN_DEG, WELD_CLOSED_DEG};
+DoorController weldDoor{weldServo,  "weld-01", WELD_CLOSED_DEG, WELD_OPEN_DEG, WELD_CLOSED_DEG};
 
 struct OccupantRecord {
   bool active = false;
   String uid = "";
-  String currentRoom = ""; // "paint-01" veya "welding-01"
+  String currentRoom = ""; // "paint-01" veya "weld-01"
 };
 OccupantRecord occupants[MAX_OCCUPANTS];
 
+// --- PERSONEL VE KAPI KONTROLU ---
 int findOccupantIndex(const String& uid) {
   for (size_t i = 0; i < MAX_OCCUPANTS; ++i) {
     if (occupants[i].active && occupants[i].uid == uid) {
@@ -214,6 +217,7 @@ void updateDoor(DoorController& d, unsigned long now) {
   }
 }
 
+// --- WIFI VE YEREL AG ---
 void logNetwork() {
   Serial.printf("[AP] IP=%s clients=%d | [STA] status=%d IP=%s CH=%d\n",
     WiFi.softAPIP().toString().c_str(), WiFi.softAPgetStationNum(),
@@ -306,6 +310,7 @@ void ensureUplink(unsigned long now) {
   }
 }
 
+// --- MQTT OLAY KUYRUGU ---
 bool queueEvent(const String& topic, const String& payload) {
   if (!LittleFS.exists(QUEUE_FILE)) {
     File init = LittleFS.open(QUEUE_FILE, FILE_WRITE);
@@ -369,6 +374,7 @@ void flushQueue() {
   if (processed) Serial.printf("[KUYRUK] %d kayit gonderildi\n", processed);
 }
 
+// --- KOMUT VE AYAR ILETISIMI ---
 String jsonStringField(const String& json, const char* key) {
   String token = "\"" + String(key) + "\"";
   int p = json.indexOf(token), colon = p < 0 ? -1 : json.indexOf(':', p + token.length());
@@ -504,6 +510,7 @@ void ensureMqtt(unsigned long now) {
   } else Serial.printf("[MQTT] rc=%d\n", mqtt.state());
 }
 
+// --- RFID ISLEMLERI ---
 String readUid() {
   String uid;
   for (byte i = 0; i < reader.uid.size; ++i) {
@@ -566,6 +573,7 @@ void handleButton(uint8_t doorNum, DoorController& targetDoor, unsigned long now
   sendEvent("fab/v1/central-01/door", msg);
 }
 
+// --- ODA HTTP ILETISIMI ---
 String extractRoom(const String& body) {
   int idx = body.indexOf("\"room\"");
   if (idx < 0) return "";
@@ -633,6 +641,7 @@ void handlePaintDoor() {
   server.send(200, "text/plain", hasPaintOccupant() ? "1" : "0");
 }
 
+// --- KURULUM ---
 void setup() {
   centralBootId = String((uint32_t)esp_random(), HEX);
   Serial.begin(115200); delay(300);
@@ -684,6 +693,7 @@ void setup() {
   Serial.println("[MERKEZ] HTTP /telemetry, /state, /occupancy, /paint-door, /health ve servo kapilar hazir");
 }
 
+// --- ANA DONGU ---
 void loop() {
   unsigned long now = millis();
   server.handleClient();
@@ -698,7 +708,7 @@ void loop() {
     else if (cmd == "DURUM") {
       logNetwork();
       Serial.printf("[BOYA] Kisi=%d | KaynakKisi=%d\n",
-        countRoomOccupants("paint-01"), countRoomOccupants("welding-01"));
+        countRoomOccupants("paint-01"), countRoomOccupants("weld-01"));
     }
   }
 
