@@ -335,13 +335,19 @@ void setBuzzerOutput(bool on) {
   }
 }
 
+bool isThreeBeepPattern(unsigned long now) {
+  uint32_t phase = (now - alarmStartedMs) % (3 * (WARN_BEEP_MS + WARN_GAP_MS));
+  return phase < WARN_BEEP_MS ||
+         (phase >= WARN_BEEP_MS + WARN_GAP_MS && phase < 2 * WARN_BEEP_MS + WARN_GAP_MS) ||
+         (phase >= 2 * (WARN_BEEP_MS + WARN_GAP_MS) && phase < 2 * (WARN_BEEP_MS + WARN_GAP_MS) + WARN_BEEP_MS);
+}
+
 void updateBuzzer(unsigned long now) {
   alarmLevel = (lastGasRaw >= dangerRaw || (!isnan(lastHum) && lastHum >= humDangerTh) || exposureAlarm) ? 2 :
                ((gasValid && lastGas >= gasLimit) || (!isnan(lastHum) && lastHum >= humOpenTh) ? 1 : 0);
   if (alarmLevel != previousAlarmLevel) { previousAlarmLevel = alarmLevel; alarmStartedMs = now; }
   if (alarmLevel == 2) {
-    uint32_t t = (now - alarmStartedMs) % 5000;
-    setBuzzerOutput(t < 500 || (t >= 1000 && t < 1500) || (t >= 2000 && t < 4500));
+    setBuzzerOutput(isThreeBeepPattern(now));
     return;
   }
   if (buzzMode == MODE_FORCE_ON) {
@@ -355,11 +361,7 @@ void updateBuzzer(unsigned long now) {
   }
 
   if (alarmLevel == 1) {
-    uint32_t t = now - alarmStartedMs;
-    uint32_t phase = t % WARN_CYCLE_MS;
-    setBuzzerOutput(phase < WARN_BEEP_MS ||
-                    (phase >= WARN_BEEP_MS + WARN_GAP_MS && phase < 2 * WARN_BEEP_MS + WARN_GAP_MS) ||
-                    (phase >= 2 * WARN_BEEP_MS + 2 * WARN_GAP_MS && phase < 3 * WARN_BEEP_MS + 2 * WARN_GAP_MS));
+    setBuzzerOutput(isThreeBeepPattern(now));
   }
   else setBuzzerOutput(false);
 }
