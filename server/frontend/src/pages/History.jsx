@@ -18,15 +18,14 @@ const RANGES = [
 ]
 
 const LOG_TABS = [
-  { id: 'measurements', label: 'Ölçüm kayıtları' },
+  { id: 'measurements', label: 'Ölçümler' },
   { id: 'presence', label: 'Giriş-çıkış' },
-  { id: 'exposure', label: 'Personel maruziyeti' },
-  { id: 'alarms', label: 'Alarmlar ve arızalar' },
+  { id: 'exposure', label: 'Maruziyet' },
+  { id: 'alarms', label: 'Alarm & arıza' },
   { id: 'actuators', label: 'Fan / pencere' },
-  { id: 'access', label: 'Kart okutma' },
-  { id: 'links', label: 'Bağlantı', admin: true },
+  { id: 'access', label: 'Kart okuma' },
   { id: 'commands', label: 'Komutlar', admin: true },
-  { id: 'diagnostics', label: 'Gecikme testleri' },
+  { id: 'diagnostics', label: 'Sistem / gecikme' },
 ]
 
 function latencyStats(rows, field) {
@@ -154,6 +153,20 @@ export default function History({ rooms, isAdmin, live, now }) {
 
   const narrow = window.innerWidth <= 640 // telefonda eksen başlıkları grafiği daraltmasın
 
+  const filteredValues = (name) => rows.map((row) => Number(row[name])).filter((value) => Number.isFinite(value))
+  const average = (values) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null
+  const max = (values) => values.length ? Math.max(...values) : null
+  const gasValues = filteredValues('filt')
+  const tempValues = filteredValues('temp_c')
+  const humidityValues = filteredValues('rh')
+  const historySummary = {
+    count: rows.length,
+    gasAvg: average(gasValues),
+    gasMax: max(gasValues),
+    tempAvg: average(tempValues),
+    humidityAvg: average(humidityValues),
+  }
+
   return (
     <div className="history">
       <section className="card history-controls-card">
@@ -209,7 +222,20 @@ export default function History({ rooms, isAdmin, live, now }) {
         </div>
       </section>
 
-      <section className="card">
+      <section className="card history-chart-card">
+        <div className="history-chart-head">
+          <div>
+            <h2>Geçmiş görünümü</h2>
+            <p className="hint">Seçili zaman aralığı: {RANGES.find((item) => item.id === range)?.label}</p>
+          </div>
+          <div className="history-kpis">
+            <div><span>Örnek</span><b>{historySummary.count}</b></div>
+            <div><span>Gaz ort.</span><b>{historySummary.gasAvg == null ? '—' : Math.round(historySummary.gasAvg)}</b></div>
+            <div><span>Gaz tep.</span><b>{historySummary.gasMax == null ? '—' : Math.round(historySummary.gasMax)}</b></div>
+            <div><span>Sıcaklık</span><b>{historySummary.tempAvg == null ? '—' : `${historySummary.tempAvg.toFixed(1)}°C`}</b></div>
+            <div><span>Nem</span><b>{historySummary.humidityAvg == null ? '—' : `${historySummary.humidityAvg.toFixed(1)}%`}</b></div>
+          </div>
+        </div>
         <div className="chart-lg">
           {rows.length === 0 ? (
             <div className="center muted">Bu aralıkta ölçüm yok</div>
@@ -251,14 +277,20 @@ export default function History({ rooms, isAdmin, live, now }) {
         </p>
       </section>
 
-      <section className="card">
-        <div className="seg wrap">
+      <section className="card history-records-card">
+        <div className="history-records-head">
+          <div>
+            <h2>Kayıtlar</h2>
+            <p className="hint">Son kayıtlar ve olaylar; grafik zaman seçimine bağlı kalmadan listelenir.</p>
+          </div>
+        </div>
+        <nav className="history-record-tabs" aria-label="Geçmiş kayıt türleri">
           {LOG_TABS.filter((t) => isAdmin || !t.admin).map((t) => (
             <button key={t.id} className={logTab === t.id ? 'on' : ''} onClick={() => setLogTab(t.id)}>
               {t.id === 'actuators' && rooms.length === 1 ? (rooms[0] === 'paint-01' ? 'Fan' : 'Pencere') : t.label}
             </button>
           ))}
-        </div>
+        </nav>
         {/* key: sekme değişince önceki sekmenin kayıtları yeni tabloya düşmesin */}
         {logTab === 'measurements' ? (
           <SensorTable
