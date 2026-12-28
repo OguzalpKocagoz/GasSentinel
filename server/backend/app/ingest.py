@@ -278,6 +278,11 @@ class Ingest:
                     cur[f"n_{name}"] = cur.get(f"n_{name}", 0) + 1
             if row["filt"] is not None:
                 cur["max_filt"] = max(cur.get("max_filt", row["filt"]), row["filt"])
+            actuator_on = diag.get("actuator_on")
+            if isinstance(actuator_on, bool):
+                cur["actuator_on"] = actuator_on
+            if isinstance(level, str) and level in LEVELS:
+                cur["level"] = level
             return cur
 
         self.store.transaction(f"readings_1min/{dev}/{ts_key(minute)}", agg)

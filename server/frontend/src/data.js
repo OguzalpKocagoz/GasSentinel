@@ -27,6 +27,8 @@ export async function readings(dev, from, to) {
     rows: list(snap).map((r) => ({
       ts: r.ts, filt: avg(r, 'filt'), max_filt: r.max_filt ?? null, raw: avg(r, 'raw'),
       temp_c: avg(r, 'temp_c'), rh: avg(r, 'rh'),
+      level: r.level ?? null,
+      diag: typeof r.actuator_on === 'boolean' ? { actuator_on: r.actuator_on } : null,
     })),
   }
 }

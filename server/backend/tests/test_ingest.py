@@ -25,11 +25,12 @@ def test_telemetry_written_and_aggregated(ingest, store):
     s = Seq()
     for i in range(3):
         msg = s.env("paint-01", ts=NOW + i * 2000, gas={"raw": 1800, "filt": 1790.0 + i}, temp_c=24.0, rh=40.0,
-                    level="normal")
+                    level="normal", actuator_on=True)
         assert send(ingest, "paint-01", "telemetry", msg) == "ok"
     assert len(store.get("readings/paint-01")) == 3
     agg = list(store.get("readings_1min/paint-01").values())[0]
     assert agg["n"] == 3 and agg["max_filt"] == 1792.0 and agg["sum_filt"] == 1790 + 1791 + 1792
+    assert agg["actuator_on"] is True and agg["level"] == "normal"
     assert store.get("devices/paint-01/telemetry/filt") == 1792.0
     assert store.get("devices/central-01/last_seen_ms") == NOW
 
