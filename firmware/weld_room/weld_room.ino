@@ -51,6 +51,7 @@ const uint32_t BUZZ_TOGGLE_MS      = 350;
 const uint32_t WARN_BEEP_MS        = 300;
 const uint32_t WARN_GAP_MS         = 300;
 const uint32_t WARN_CYCLE_MS       = 3000;
+const uint32_t BUZZ_FREQ_HZ        = 2000;
 
 DHT dht(PIN_DHT, DHT_TYPE);
 Servo windowServo;
