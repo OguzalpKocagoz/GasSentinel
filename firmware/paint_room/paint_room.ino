@@ -89,6 +89,7 @@ unsigned long lastSend = 0;
 unsigned long lastDoorPoll = 0;
 unsigned long lastWifiAttempt = 0;
 unsigned long lastStatus = 0;
+unsigned long lastAlive = 0;
 unsigned long lastBuzzToggle = 0;
 uint32_t alarmStartedMs = 0, fanDelayMs = 0, fanSampleSeq = 0;
 int alarmLevel = 0, previousAlarmLevel = -1;
@@ -724,6 +725,14 @@ void loop() {
     lastSend = now;
     sendTelemetry(now);
     if (WiFi.status() == WL_CONNECTED) publishState();
+  }
+
+  if (lastAlive == 0 || now - lastAlive >= 3000) {
+    lastAlive = now;
+    Serial.printf("[BOYA-ALIVE] ms=%lu WiFi=%d Level=%d\n",
+                  (unsigned long)now,
+                  WiFi.status() == WL_CONNECTED,
+                  alarmLevel);
   }
 
   if (now - lastStatus >= STATUS_INTERVAL_MS) {
