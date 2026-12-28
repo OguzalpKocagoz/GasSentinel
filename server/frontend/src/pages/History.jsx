@@ -25,6 +25,7 @@ const LOG_TABS = [
   { id: 'access', label: 'Kart okutma' },
   { id: 'links', label: 'Bağlantı', admin: true },
   { id: 'commands', label: 'Komutlar', admin: true },
+  { id: 'diagnostics', label: 'Gecikme testleri' },
 ]
 
 function latencyStats(rows, field) {
@@ -186,26 +187,6 @@ export default function History({ rooms, isAdmin }) {
         </p>
       </section>
 
-      {series?.resolution === 'raw' && (
-        <section className="card">
-          <h2 className="card-title">Otomatik test kayıtları</h2>
-          <p className="hint">Her satır gerçek bir telemetri örneğidir. Ağın tek yönlü süresi yaklaşık değerdir; merkez ve sunucu saatleri eşitlenmemişse ilgili sütunlar boş kalır.</p>
-          <TableWrap><table><thead><tr><th>Aşama</th><th>Kayıt</th><th>Ortanca</th><th>p95</th><th>En yüksek</th></tr></thead>
-            <tbody>{LATENCY_FIELDS.map(([field, name]) => {
-              const stats = latencyStats(rows, field)
-              return <tr key={field}><td>{name}</td><td>{stats.count}</td>
-                {[stats.median, stats.p95, stats.max].map((n, i) => <td key={i}>{n == null ? '—' : `${n} ms`}</td>)}</tr>
-            })}</tbody>
-          </table></TableWrap>
-          <TableWrap><table><thead><tr><th>Sunucu zamanı</th><th>Örnek #</th><th>Örnek → HTTP</th><th>Önceki HTTP RTT</th><th>Aktüatör (tetikleyen #)</th><th>Merkez → sunucu</th><th>Toplam tahmin</th></tr></thead>
-            <tbody>{rows.filter((r) => r.diag).slice(-30).reverse().map((r) => <tr key={r.id}>
-              <td>{fmtTime(r.diag.server_rx_epoch_ms, true)}</td><td>{r.diag.sample_seq ?? '—'}</td>
-              {['sample_to_http_ms', 'previous_http_rtt_ms', 'act_delay_ms', 'center_to_server_ms', 'estimated_sample_to_server_ms'].map((k) =>
-                <td key={k}>{r.diag[k] == null ? '—' : `${r.diag[k]} ms${k === 'act_delay_ms' ? ` (#${r.diag.act_sample_seq})` : ''}`}</td>)}</tr>)}</tbody>
-          </table></TableWrap>
-        </section>
-      )}
-
       <section className="card">
         <div className="seg wrap">
           {LOG_TABS.filter((t) => isAdmin || !t.admin).map((t) => (
@@ -215,18 +196,61 @@ export default function History({ rooms, isAdmin }) {
           ))}
         </div>
         {/* key: sekme değişince önceki sekmenin kayıtları yeni tabloya düşmesin */}
-        <ErrorBoundary key={logTab}>
-          <LogView tab={logTab} span={span} room={isAdmin ? null : rooms[0]} personFilter={personFilter} setPersonFilter={setPersonFilter} />
-        </ErrorBoundary>
+        {logTab === 'diagnostics' ? (
+          <LatencyView series={series} rows={rows} setRange={setRange} />
+        ) : (
+          <ErrorBoundary key={logTab}>
+            <LogView tab={logTab} span={span} room={isAdmin ? null : rooms[0]} personFilter={personFilter} setPersonFilter={setPersonFilter} />
+          </ErrorBoundary>
+        )}
       </section>
     </div>
   )
 }
 
+const seconds = (ms) => ms == null ? '—' : `${(ms / 1000).toFixed(3)} sn`
+
+function LatencyView({ series, rows, setRange }) {
+  const [showHelp, setShowHelp] = useState(false)
+  if (!series) return <div className="muted pad">Ölçümler yükleniyor…</div>
+  if (series.resolution !== 'raw') return <div className="muted pad">Tekil test kayıtları için <button className="btn ghost small" onClick={() => setRange('1h')}>Son 1 saati göster</button></div>
+  return <>
+    <div className="row">
+      <h2 className="card-title">Otomatik test kayıtları</h2>
+      <button type="button" className="btn ghost small" aria-label="Gecikme ölçümlerini açıkla" aria-expanded={showHelp}
+        onClick={() => setShowHelp((value) => !value)}>ⓘ Açıklama</button>
+    </div>
+    {showHelp && <div className="hint" role="note">
+      <p><b>Örnek → HTTP:</b> Oda kartının sensörü okuması ile merkeze HTTP isteğini başlatması arasındaki süre.</p>
+      <p><b>Önceki HTTP RTT:</b> Önceki isteğin merkeze gidip yanıt dönmesinin toplamı; mevcut örneğin tek yönlü süresi değildir.</p>
+      <p><b>Aktüatör:</b> Sensör örneğinden fanın GPIO komutuna veya pencere servo komutunun tamamlanmasına kadar geçen süre. Yanındaki # tetikleyen örnek numarasıdır; gerçek mekanik konum ölçülmez.</p>
+      <p><b>Merkez → sunucu:</b> Merkezin senkron saatindeki kabul anından sunucunun kayıt anına kadar geçen süre; çevrim dışı kuyruk beklemesini de içerir.</p>
+      <p><b>Toplam tahmin:</b> Örnek → HTTP + önceki RTT/2 + merkez → sunucu. Tek yönlü ağ gecikmesi doğrudan ölçülemediği için yaklaşık sonuçtur. Saat eşzamanı yoksa boş görünür. Ortanca ve p95 yalnızca ulaşan kayıtlardan hesaplanır.</p>
+    </div>}
+    <TableWrap><table><thead><tr><th>Aşama</th><th>Kayıt</th><th>Ortanca</th><th>p95</th><th>En yüksek</th></tr></thead>
+      <tbody>{LATENCY_FIELDS.map(([field, name]) => {
+        const stats = latencyStats(rows, field)
+        const total = field === 'estimated_sample_to_server_ms'
+        return <tr key={field}><td>{name}</td><td>{stats.count}</td>
+          {[stats.median, stats.p95, stats.max].map((n, i) => <td key={i}>{n == null ? '—' : total ? seconds(n) : `${n} ms`}</td>)}</tr>
+      })}</tbody>
+    </table></TableWrap>
+    <TableWrap><table><thead><tr><th>Sunucu zamanı</th><th>Örnek #</th><th>Örnek → HTTP</th><th>Önceki HTTP RTT</th><th>Aktüatör (tetikleyen #)</th><th>Merkez → sunucu</th><th>Toplam tahmin (sn)</th></tr></thead>
+      <tbody>{rows.filter((r) => r.diag).slice(-30).reverse().map((r) => <tr key={r.id}>
+        <td>{fmtTime(r.diag.server_rx_epoch_ms, true)}</td><td>{r.diag.sample_seq ?? '—'}</td>
+        {['sample_to_http_ms', 'previous_http_rtt_ms', 'act_delay_ms', 'center_to_server_ms'].map((k) =>
+          <td key={k}>{r.diag[k] == null ? '—' : `${r.diag[k]} ms${k === 'act_delay_ms' ? ` (#${r.diag.act_sample_seq})` : ''}`}</td>)}
+        <td>{seconds(r.diag.estimated_sample_to_server_ms)}</td>
+      </tr>)}</tbody>
+    </table></TableWrap>
+  </>
+}
+
 function exportRows(rows, dev) {
   if (!rows.length) return
-  const columns = ['ts', 'filt', 'max_filt', 'raw', 'temp_c', 'rh', 'sample_seq', 'sample_to_http_ms', 'previous_http_rtt_ms', 'act_sample_seq', 'act_delay_ms', 'center_to_server_ms', 'estimated_sample_to_server_ms']
-  const csv = [columns.join(','), ...rows.map((r) => columns.map((c) => r[c] ?? r.diag?.[c] ?? '').join(','))].join('\n')
+  const columns = ['ts', 'filt', 'max_filt', 'raw', 'temp_c', 'rh', 'sample_seq', 'sample_to_http_ms', 'previous_http_rtt_ms', 'act_sample_seq', 'act_delay_ms', 'center_to_server_ms', 'estimated_sample_to_server_s']
+  const csv = [columns.join(','), ...rows.map((r) => columns.map((c) =>
+    c === 'estimated_sample_to_server_s' ? (r.diag?.estimated_sample_to_server_ms == null ? '' : (r.diag.estimated_sample_to_server_ms / 1000).toFixed(3)) : r[c] ?? r.diag?.[c] ?? '').join(','))].join('\n')
   const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -440,7 +464,7 @@ function LogView({ tab, span, room, personFilter, setPersonFilter }) {
                     <td>{c.server_to_center_ms == null ? '—' : `${c.server_to_center_ms} ms`}</td>
                     <td>{c.room_http_rtt_ms == null ? '—' : `${c.room_http_rtt_ms} ms`}</td>
                     <td>{c.center_to_ack_ms == null ? '—' : `${c.center_to_ack_ms} ms`}</td>
-                    <td>{c.end_to_end_ms == null ? '—' : `${c.end_to_end_ms} ms`}</td>
+                    <td>{seconds(c.end_to_end_ms)}</td>
                   </tr>
                 )
               })}
