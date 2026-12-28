@@ -15,6 +15,7 @@
 #include <ESP32Servo.h>
 #include <time.h>
 #include <sys/time.h>
+#include "door_types.h"
 
 // BULGUR V4 - MERKEZ / ESP32 WROOM-32
 // WiFi: AP+STA. Yerel Bulgur agi HER ZAMAN acik kalir.
@@ -126,24 +127,6 @@ uint64_t epochMs() {
 }
 uint32_t lastPaintRx = 0, lastWeldRx = 0;
 uint32_t lastPaintSeq = 0, lastWeldSeq = 0;
-
-enum DoorState {
-  DOOR_IDLE_CLOSED,
-  DOOR_OPENING,
-  DOOR_HOLD_OPEN,
-  DOOR_CLOSING
-};
-
-struct DoorController {
-  Servo& servo;
-  const char* name;
-  int closedAngle;
-  int openAngle;
-  int currentAngle;
-  DoorState state = DOOR_IDLE_CLOSED;
-  unsigned long lastStepMs = 0;
-  unsigned long holdUntilMs = 0;
-};
 
 DoorController paintDoor{paintServo, "paint-01", PAINT_CLOSED_DEG, PAINT_OPEN_DEG, PAINT_CLOSED_DEG};
 DoorController weldDoor{weldServo,  "welding-01", WELD_CLOSED_DEG, WELD_OPEN_DEG, WELD_CLOSED_DEG};
