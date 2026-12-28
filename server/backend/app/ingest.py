@@ -213,6 +213,15 @@ class Ingest:
         delivery_ms = now - center_epoch if center_epoch is not None else None
         if delivery_ms is not None and not 0 <= delivery_ms <= 86_400_000:
             delivery_ms = None  # saat kaymasi veya bayat/offline kayit
+        tx_epoch = _int(msg.get("center_tx_epoch_ms"))
+        tx_uptime = _int(msg.get("center_tx_ms"))
+        rx_uptime = _int(msg.get("center_rx_ms"))
+        same_boot = bool(msg.get("center_boot") and msg.get("center_boot") == msg.get("center_tx_boot"))
+        queue_ms = (tx_uptime - rx_uptime if same_boot and tx_uptime is not None and rx_uptime is not None
+                    and 0 <= tx_uptime - rx_uptime <= 86_400_000 else None)
+        transport_ms = now - tx_epoch if tx_epoch is not None else None
+        if transport_ms is not None and not 0 <= transport_ms <= 86_400_000:
+            transport_ms = None
         sample_ms = _int(msg.get("sample_ms"))
         sent_ms = _int(msg.get("ms"))
         # Merkeze varis anindan kartin yerel ornek-yollama yasini cikararak
@@ -239,6 +248,8 @@ class Ingest:
                            if None not in (send_delay_ms, last_http_rtt_ms, delivery_ms) else None)
         diag = {"sample_seq": _int(msg.get("sample_seq")), "sample_ms": _int(msg.get("sample_ms")),
                 "center_rx_ms": _int(msg.get("center_rx_ms")), "center_rx_epoch_ms": center_epoch,
+                "center_tx_ms": tx_uptime, "center_tx_epoch_ms": tx_epoch,
+                "center_queue_ms": queue_ms, "mqtt_to_server_ms": transport_ms,
                 "server_rx_epoch_ms": now, "center_to_server_ms": delivery_ms,
                 "sample_latest_epoch_ms": latest_sample_epoch,
                 "sample_to_http_ms": send_delay_ms, "previous_http_rtt_ms": last_http_rtt_ms,

@@ -38,7 +38,9 @@ const LATENCY_FIELDS = [
   ['sample_to_http_ms', 'Örnek → HTTP'],
   ['previous_http_rtt_ms', 'Önceki HTTP RTT'],
   ['act_delay_ms', 'Aktüatör komutu'],
-  ['center_to_server_ms', 'Merkez → sunucu'],
+  ['center_queue_ms', 'Merkez kuyruğu'],
+  ['mqtt_to_server_ms', 'MQTT → sunucu'],
+  ['center_to_server_ms', 'Merkez → sunucu (kuyruk dahil)'],
   ['estimated_sample_to_server_ms', 'Toplam tahmin'],
 ]
 
@@ -224,8 +226,10 @@ function LatencyView({ series, rows, setRange }) {
       <p><b>Örnek → HTTP:</b> Oda kartının sensörü okuması ile merkeze HTTP isteğini başlatması arasındaki süre.</p>
       <p><b>Önceki HTTP RTT:</b> Önceki isteğin merkeze gidip yanıt dönmesinin toplamı; mevcut örneğin tek yönlü süresi değildir.</p>
       <p><b>Aktüatör:</b> Sensör örneğinden fanın GPIO komutuna veya pencere servo komutunun tamamlanmasına kadar geçen süre. Yanındaki # tetikleyen örnek numarasıdır; gerçek mekanik konum ölçülmez.</p>
-      <p><b>Merkez → sunucu:</b> Merkezin senkron saatindeki kabul anından sunucunun kayıt anına kadar geçen süre; çevrim dışı kuyruk beklemesini de içerir.</p>
-      <p><b>Toplam tahmin:</b> Örnek → HTTP + önceki RTT/2 + merkez → sunucu. Tek yönlü ağ gecikmesi doğrudan ölçülemediği için yaklaşık sonuçtur. Saat eşzamanı yoksa boş görünür. Ortanca ve p95 yalnızca ulaşan kayıtlardan hesaplanır.</p>
+      <p><b>Merkez kuyruğu:</b> Yerel HTTP kabulünden MQTT yayınına kadar aynı ESP32 saatiyle ölçülür. Ağ kopuksa bu süre büyür; ESP32 kayıt beklerken yeniden başlarsa ölçülemez.</p>
+      <p><b>MQTT → sunucu:</b> MQTT yayın saatiyle sunucu kayıt saati arasındaki fark. Saat eşzamanı kayıksa gerçek ağ gecikmesi gibi yorumlanmamalıdır.</p>
+      <p><b>Merkez → sunucu:</b> Kuyruk beklemesi ve MQTT/sunucu aşamasının toplam saat farkı. 2 dakika görünmesi yalnızca ağın 2 dakika sürdüğü anlamına gelmez.</p>
+      <p><b>Toplam tahmin:</b> Örnek → HTTP + önceki RTT/2 + merkez → sunucu. Tek yönlü oda ağı doğrudan ölçülemediği için yaklaşık sonuçtur. Saat eşzamanı yoksa boş görünür. Ortanca ve p95 yalnızca ulaşan kayıtlardan hesaplanır.</p>
     </div>}
     <TableWrap><table><thead><tr><th>Aşama</th><th>Kayıt</th><th>Ortanca</th><th>p95</th><th>En yüksek</th></tr></thead>
       <tbody>{LATENCY_FIELDS.map(([field, name]) => {
@@ -235,10 +239,10 @@ function LatencyView({ series, rows, setRange }) {
           {[stats.median, stats.p95, stats.max].map((n, i) => <td key={i}>{n == null ? '—' : total ? seconds(n) : `${n} ms`}</td>)}</tr>
       })}</tbody>
     </table></TableWrap>
-    <TableWrap><table><thead><tr><th>Sunucu zamanı</th><th>Örnek #</th><th>Örnek → HTTP</th><th>Önceki HTTP RTT</th><th>Aktüatör (tetikleyen #)</th><th>Merkez → sunucu</th><th>Toplam tahmin (sn)</th></tr></thead>
+    <TableWrap><table><thead><tr><th>Sunucu zamanı</th><th>Örnek #</th><th>Örnek → HTTP</th><th>Önceki HTTP RTT</th><th>Aktüatör (tetikleyen #)</th><th>Merkez kuyruğu</th><th>MQTT → sunucu</th><th>Merkez → sunucu</th><th>Toplam tahmin (sn)</th></tr></thead>
       <tbody>{rows.filter((r) => r.diag).slice(-30).reverse().map((r) => <tr key={r.id}>
         <td>{fmtTime(r.diag.server_rx_epoch_ms, true)}</td><td>{r.diag.sample_seq ?? '—'}</td>
-        {['sample_to_http_ms', 'previous_http_rtt_ms', 'act_delay_ms', 'center_to_server_ms'].map((k) =>
+        {['sample_to_http_ms', 'previous_http_rtt_ms', 'act_delay_ms', 'center_queue_ms', 'mqtt_to_server_ms', 'center_to_server_ms'].map((k) =>
           <td key={k}>{r.diag[k] == null ? '—' : `${r.diag[k]} ms${k === 'act_delay_ms' ? ` (#${r.diag.act_sample_seq})` : ''}`}</td>)}
         <td>{seconds(r.diag.estimated_sample_to_server_ms)}</td>
       </tr>)}</tbody>
@@ -248,7 +252,7 @@ function LatencyView({ series, rows, setRange }) {
 
 function exportRows(rows, dev) {
   if (!rows.length) return
-  const columns = ['ts', 'filt', 'max_filt', 'raw', 'temp_c', 'rh', 'sample_seq', 'sample_to_http_ms', 'previous_http_rtt_ms', 'act_sample_seq', 'act_delay_ms', 'center_to_server_ms', 'estimated_sample_to_server_s']
+  const columns = ['ts', 'filt', 'max_filt', 'raw', 'temp_c', 'rh', 'sample_seq', 'sample_to_http_ms', 'previous_http_rtt_ms', 'act_sample_seq', 'act_delay_ms', 'center_queue_ms', 'mqtt_to_server_ms', 'center_to_server_ms', 'estimated_sample_to_server_s']
   const csv = [columns.join(','), ...rows.map((r) => columns.map((c) =>
     c === 'estimated_sample_to_server_s' ? (r.diag?.estimated_sample_to_server_ms == null ? '' : (r.diag.estimated_sample_to_server_ms / 1000).toFixed(3)) : r[c] ?? r.diag?.[c] ?? '').join(','))].join('\n')
   const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' })

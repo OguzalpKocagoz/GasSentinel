@@ -69,6 +69,25 @@ def test_actuator_event_recorded_once_even_when_sample_changed(ingest, store):
     assert store.get("diagnostics/telemetry/weld-01/act_delay_ms") is None
 
 
+def test_queue_wait_is_measured_on_center_uptime_and_transport_from_timestamps(ingest, store):
+    message = Seq().env("paint-01", gas={"raw": 500, "filt": 500},
+                        center_rx_ms=10000, center_tx_ms=11000,
+                        center_boot="abc123", center_tx_boot="abc123",
+                        center_rx_epoch_ms=NOW - 1400, center_tx_epoch_ms=NOW - 400)
+    assert send(ingest, "paint-01", "telemetry", message) == "ok"
+    diag = store.get("diagnostics/telemetry/paint-01")
+    assert diag["center_queue_ms"] == 1000 and diag["mqtt_to_server_ms"] == 400
+    assert diag["center_to_server_ms"] == 1400
+
+    message = Seq().env("weld-01", gas={"raw": 500, "filt": 500},
+                        center_rx_ms=50000, center_tx_ms=11000,
+                        center_boot="oldboot", center_tx_boot="newboot",
+                        center_rx_epoch_ms=NOW - 120000, center_tx_epoch_ms=NOW - 300)
+    assert send(ingest, "weld-01", "telemetry", message) == "ok"
+    diag = store.get("diagnostics/telemetry/weld-01")
+    assert diag.get("center_queue_ms") is None and diag["mqtt_to_server_ms"] == 300
+
+
 def test_command_ack_stores_delivery_and_room_rtt(ingest, store):
     store.set("commands/c-123456", {"status": "sent", "created_ms": NOW - 1800})
     reply = {"v": 1, "dev": "weld-01", "id": "c-123456", "status": "ok",

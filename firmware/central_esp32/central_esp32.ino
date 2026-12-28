@@ -78,7 +78,7 @@ const uint32_t UPLINK_RETRY_MS    = 300000;
 const uint32_t UPLINK_CONNECT_TIMEOUT_MS = 12000;
 const uint8_t  OFFLINE_AP_CHANNEL = 6;
 const uint32_t MQTT_RETRY_MS      = 10000;
-const uint32_t QUEUE_FLUSH_MS     = 15000;
+const uint32_t QUEUE_FLUSH_MS     = 1000;
 const size_t   QUEUE_LIMIT_BYTES  = 65536;
 const size_t   MAX_OCCUPANTS      = 32;
 
@@ -102,6 +102,7 @@ IPAddress paintNodeIp, weldNodeIp;
 int centralConfigVer = 0;
 String cardsConfig = "";
 uint64_t commandRxEpoch = 0;
+String centralBootId = "";
 
 // ISR yalnizca olayi isaretler; RFID, HTTP ve servo islemleri loop'ta yapilir.
 volatile bool paintEdge = false, weldEdge = false;
@@ -342,10 +343,21 @@ void flushQueue() {
     if (line.isEmpty()) continue;
     int pos = line.indexOf('|');
     if (pos <= 0) continue;
-    if (!failed && processed < 10) {
+    if (!failed && processed < 25) {
       String topic = line.substring(0, pos), payload = line.substring(pos + 1);
-      if (mqtt.publish(topic.c_str(), payload.c_str(), false)) {
-        ++processed; mqtt.loop(); delay(10); continue;
+      const bool telemetry = topic.endsWith("/telemetry");
+      String wire = payload;
+      if (telemetry && payload.endsWith("}")) {
+        uint64_t txEpoch = epochMs();
+        char epochBuf[24];
+        snprintf(epochBuf, sizeof(epochBuf), "%llu", (unsigned long long)txEpoch);
+        wire = payload.substring(0, payload.length() - 1) +
+          ",\"center_tx_ms\":" + String(millis()) +
+          ",\"center_tx_epoch_ms\":" + (txEpoch ? String(epochBuf) : String("null")) +
+          ",\"center_tx_boot\":\"" + centralBootId + "\"}";
+      }
+      if (mqtt.publish(topic.c_str(), wire.c_str(), false)) {
+        ++processed; mqtt.loop(); continue;
       }
       failed = true;
     }
@@ -586,7 +598,8 @@ void handleTelemetry() {
   snprintf(epochBuf, sizeof(epochBuf), "%llu", (unsigned long long)receivedEpoch);
   String enriched = body.substring(0, body.length() - 1) +
     ",\"center_rx_ms\":" + String(received) + ",\"center_rx_epoch_ms\":" +
-    (receivedEpoch ? String(epochBuf) : String("null")) + "}";
+    (receivedEpoch ? String(epochBuf) : String("null")) +
+    ",\"center_boot\":\"" + centralBootId + "\"}";
   bool accepted = queueEvent(topic, enriched);
   server.send(accepted ? 200 : 507, "text/plain", accepted ? "OK" : "QUEUE_FULL");
   if (accepted) Serial.printf("[NODE] %s %s\n", room.c_str(), body.c_str());
@@ -621,6 +634,7 @@ void handlePaintDoor() {
 }
 
 void setup() {
+  centralBootId = String((uint32_t)esp_random(), HEX);
   Serial.begin(115200); delay(300);
   pinMode(BTN_PAINT, INPUT_PULLUP); pinMode(BTN_WELD, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(BTN_PAINT), onPaintButton, FALLING);
