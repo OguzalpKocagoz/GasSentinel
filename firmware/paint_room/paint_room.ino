@@ -98,6 +98,19 @@ int cfgVer = 0;
 
 bool wifiBagliydi = false;
 
+const char* resetReasonName() {
+  switch (rp2040.getResetReason()) {
+    case RP2040::PWRON_RESET: return "PWRON_RESET";
+    case RP2040::RUN_PIN_RESET: return "RUN_PIN_RESET";
+    case RP2040::SOFT_RESET: return "SOFT_RESET";
+    case RP2040::WDT_RESET: return "WDT_RESET";
+    case RP2040::DEBUG_RESET: return "DEBUG_RESET";
+    case RP2040::GLITCH_RESET: return "GLITCH_RESET";
+    case RP2040::BROWNOUT_RESET: return "BROWNOUT_RESET";
+    default: return "UNKNOWN_RESET";
+  }
+}
+
 // =======================================
 // FAN, LED VE BUZZER
 // =======================================
@@ -111,7 +124,7 @@ void setFan(bool ac) {
   fanSampleSeq = sampleSequence;
 
   Serial.println(
-    ac ? "[FAN] ACILDI" : "[FAN] KAPANDI"
+    ac ? "[BOYA-FAN] ACILDI" : "[BOYA-FAN] KAPANDI"
   );
 }
 
@@ -122,8 +135,8 @@ void setAlarmLed(bool ac) {
   digitalWrite(LED_ALARM_PIN, ac ? HIGH : LOW);
 
   Serial.printf(
-    "[LED_ALARM] %s (ICERIDE=%d)\n",
-    ac ? "YANDI" : "SONDU",
+    "[BOYA-LED] %s (ICERIDE=%d)\n",
+    ac ? "ACIK" : "KAPALI",
     paintDoorOpen ? 1 : 0
   );
 }
@@ -134,11 +147,11 @@ void setBuzzerTone(bool ac) {
   buzzerSesAcik = ac;
   if (ac) {
     tone(BUZZER_PIN, BUZZ_FREQ_HZ);
-    Serial.println("[BUZZER] SES ACIK");
+    Serial.println("[BOYA-BUZZER] SES ACIK");
   } else {
     noTone(BUZZER_PIN);
     digitalWrite(BUZZER_PIN, LOW);
-    Serial.println("[BUZZER] SES KAPALI");
+    Serial.println("[BOYA-BUZZER] SES KAPALI");
   }
 }
 
@@ -206,7 +219,7 @@ void pollPaintDoor() {
   client.setTimeout(300);
 
   if (!client.connect(CENTRAL_IP, CENTRAL_PORT)) {
-    Serial.println("[KAPI_MERKEZ] 192.168.4.1 baglanti hatasi");
+    Serial.println("[BOYA-HTTP] Merkeze baglanilamadi");
     return;
   }
 
@@ -230,7 +243,7 @@ void pollPaintDoor() {
   String body = (bodyIdx >= 0) ? raw.substring(bodyIdx + 4) : raw;
   body.trim();
 
-  Serial.printf("[KAPI_MERKEZ] Yanit='%s'\n", body.c_str());
+  Serial.printf("[BOYA-KAPI] Yanit='%s'\n", body.c_str());
 
   if (body == "1" || body == "true" || body == "OPEN") {
     paintDoorOpen = true;
@@ -277,9 +290,7 @@ void readSensors() {
       humAlarm = false;
     }
   } else {
-    Serial.println(
-      "[AM2120] Okuma hatasi, onceki alarm korunuyor"
-    );
+    Serial.println("[BOYA-SENSOR] AM2120 Okuma hatasi, onceki alarm korunuyor");
     nem = NAN;
     sicaklik = NAN;
   }
@@ -296,25 +307,15 @@ void readSensors() {
     setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
   }
 
-  Serial.println("-------------------------");
-  Serial.print("[MiCS-5524] ADC: ");
-  Serial.println(gasADC);
-  Serial.print("[MiCS-5524] Gas %: ");
-  Serial.println(gasPercent, 2);
-  Serial.print("[AM2120] Sicaklik: ");
-  Serial.println(sicaklik, 1);
-  Serial.print("[AM2120] Nem: ");
-  Serial.println(nem, 1);
   Serial.printf(
-    "[ALARM] GAS=%d HUM=%d ICERIDE=%d\n",
-    gasAlarm, humAlarm, paintDoorOpen
+    "[BOYA-SENSOR] Gaz=%.2f%% ADC=%d Sicaklik=%.2f Nem=%.2f\n",
+    gasPercent, gasADC, sicaklik, nem
   );
   Serial.printf(
-    "[FAN] %s | LED=%d | BUZZ=%d | AUTO=%d\n",
-    fanAcik ? "ACIK" : "KAPALI",
-    alarmLedAcik,
-    buzzerSesAcik,
-    otomatikMod
+    "[BOYA-ALARM] Gaz=%d Hum=%d Iceride=%d LED=%d BUZZ=%d FAN=%s AUTO=%d\n",
+    gasAlarm, humAlarm, paintDoorOpen,
+    alarmLedAcik, buzzerSesAcik,
+    fanAcik ? "ACIK" : "KAPALI", otomatikMod
   );
 }
 
@@ -326,22 +327,19 @@ void ensureWiFi(unsigned long now) {
   if (WiFi.status() == WL_CONNECTED) {
     if (!wifiBagliydi) {
       wifiBagliydi = true;
-      Serial.print("[WIFI] Bulgur BAGLANDI IP=");
-      Serial.println(WiFi.localIP());
+      Serial.printf("[BOYA-WIFI] Bulgur BAGLANDI IP=%s\n", WiFi.localIP().toString().c_str());
     }
     return;
   }
 
   if (wifiBagliydi) {
     wifiBagliydi = false;
-    Serial.println("[WIFI] Bulgur baglantisi koptu");
+    Serial.println("[BOYA-WIFI] Bulgur baglantisi koptu");
   }
 
-  if (lastWifiAttempt == 0 ||
-      now - lastWifiAttempt >= WIFI_RETRY_MS) {
-
+  if (lastWifiAttempt == 0 || now - lastWifiAttempt >= WIFI_RETRY_MS) {
     lastWifiAttempt = now;
-    Serial.println("[WIFI] Bulgur baglaniyor...");
+    Serial.printf("[BOYA-WIFI] '%s' agina baglaniliyor...\n", AP_SSID);
     WiFi.begin(AP_SSID, AP_PASS);
   }
 }
@@ -409,7 +407,7 @@ void sendTelemetry(unsigned long now) {
   client.setTimeout(500);
 
   if (!client.connect(CENTRAL_IP, CENTRAL_PORT)) {
-    Serial.println("[HTTP] Merkeze baglanilamadi");
+    Serial.println("[BOYA-HTTP] Merkeze baglanilamadi");
     return;
   }
 
@@ -444,17 +442,14 @@ void sendTelemetry(unsigned long now) {
   client.stop();
   lastHttpRttMs = millis() - txStart;
 
-  Serial.print("[HTTP] Kod=");
-  Serial.println(statusCode);
-  Serial.print("[HTTP] JSON=");
-  Serial.println(payload);
-  Serial.printf("[OLCUM] seq=%lu ornekleme->HTTP=%lu ms HTTP_RTT=%lu ms\n",
+  Serial.printf("[BOYA-HTTP] Kod=%d JSON=%s\n", statusCode, payload.c_str());
+  Serial.printf("[BOYA-OLCUM] seq=%lu ornekleme->HTTP=%lu ms HTTP_RTT=%lu ms\n",
     (unsigned long)sampleSequence, (unsigned long)(txStart - lastSampleMs), (unsigned long)(millis() - txStart));
 
   if (statusCode == 200) {
-    Serial.println("[NODE] Merkez telemetriyi kabul etti");
+    Serial.println("[BOYA-NODE] Merkez telemetriyi kabul etti");
   } else {
-    Serial.println("[NODE] Gonderim basarisiz");
+    Serial.println("[BOYA-NODE] Gonderim basarisiz");
   }
 }
 
@@ -577,72 +572,72 @@ void handleSerial() {
     pollPaintDoor();
     setFan(gasAlarm || humAlarm || gasADC >= gasDangerAdc || (!isnan(nem) && nem >= humDangerTh));
     updateAlarmOutputs(millis());
-    Serial.println("[MOD] OTOMATIK");
+    Serial.println("[BOYA-MOD] OTOMATIK");
 
   } else if (komut == "AC") {
     otomatikMod = false;
     setFan(true);
-    Serial.println("[MOD] MANUEL FAN ACIK");
+    Serial.println("[BOYA-MOD] MANUEL FAN ACIK");
 
   } else if (komut == "KAPAT") {
     otomatikMod = false;
     setFan(false);
-    Serial.println("[MOD] MANUEL FAN KAPALI");
+    Serial.println("[BOYA-MOD] MANUEL FAN KAPALI");
 
   } else if (komut == "LED AC") {
     ledMode = ACT_ON;
     updateAlarmOutputs(millis());
-    Serial.println("[LED_ALARM] MANUEL ACIK");
+    Serial.println("[BOYA-LED] MANUEL ACIK");
 
   } else if (komut == "LED KAPAT") {
     ledMode = ACT_OFF;
     updateAlarmOutputs(millis());
-    Serial.println("[LED_ALARM] MANUEL KAPALI");
+    Serial.println("[BOYA-LED] MANUEL KAPALI");
 
   } else if (komut == "LED AUTO") {
     ledMode = ACT_AUTO;
     updateAlarmOutputs(millis());
-    Serial.println("[LED_ALARM] OTOMATIK");
+    Serial.println("[BOYA-LED] OTOMATIK");
 
   } else if (komut == "BUZZ AC") {
     buzzMode = ACT_ON;
     updateAlarmOutputs(millis());
-    Serial.println("[BUZZER] MANUEL ACIK");
+    Serial.println("[BOYA-BUZZER] MANUEL ACIK");
 
   } else if (komut == "BUZZ KAPAT") {
     buzzMode = ACT_OFF;
     updateAlarmOutputs(millis());
-    Serial.println("[BUZZER] MANUEL KAPALI");
+    Serial.println("[BOYA-BUZZER] MANUEL KAPALI");
 
   } else if (komut == "BUZZ AUTO") {
     buzzMode = ACT_AUTO;
     updateAlarmOutputs(millis());
-    Serial.println("[BUZZER] OTOMATIK");
+    Serial.println("[BOYA-BUZZER] OTOMATIK");
 
   } else if (komut == "KAPI ACIK") {
     manualDoorOverride = true;
     paintDoorOpen = true;
     ledMode = ACT_AUTO;
     updateAlarmOutputs(millis());
-    Serial.println("[ICERIDE] Manuel VAR simule edildi -> LED YANDI");
+    Serial.println("[BOYA-KAPI] Manuel VAR simule edildi -> LED YANDI");
 
   } else if (komut == "KAPI KAPALI") {
     manualDoorOverride = true;
     paintDoorOpen = false;
     ledMode = ACT_AUTO;
     updateAlarmOutputs(millis());
-    Serial.println("[ICERIDE] Manuel YOK simule edildi -> LED SONDU");
+    Serial.println("[BOYA-KAPI] Manuel YOK simule edildi -> LED SONDU");
 
   } else if (komut == "KAPI AUTO") {
     manualDoorOverride = false;
     ledMode = ACT_AUTO;
     pollPaintDoor();
     updateAlarmOutputs(millis());
-    Serial.println("[ICERIDE] Merkezden okuma moduna donuldu");
+    Serial.println("[BOYA-KAPI] Merkezden okuma moduna donuldu");
 
   } else if (komut == "DURUM") {
     Serial.printf(
-      "[DURUM] WIFI=%d OCC=%d FAN=%d LED=%d BUZZ=%d GAS=%d HUM=%d\n",
+      "[BOYA-DURUM] WiFi=%d Iceride=%d FAN=%d LED=%d BUZZ=%d GazAlarm=%d HumAlarm=%d\n",
       WiFi.status() == WL_CONNECTED,
       paintDoorOpen, fanAcik, alarmLedAcik, buzzerSesAcik, gasAlarm, humAlarm
     );
@@ -661,6 +656,8 @@ void handleSerial() {
 void setup() {
   Serial.begin(115200);
   Serial.setTimeout(50);
+  Serial.println("[BOYA-RESET] Boot tamamlandi");
+  Serial.printf("[BOYA-RESET] Sebep=%s\n", resetReasonName());
 
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, HIGH);
@@ -679,21 +676,7 @@ void setup() {
 
   delay(2000);
 
-  Serial.println();
-  Serial.println("=========================");
-  Serial.println("BULGUR - BOYA ODASI");
-  Serial.println("Raspberry Pi Pico W");
-  Serial.println("=========================");
-
-  Serial.println("GP15 -> FAN");
-  Serial.println("GP17 -> BUZZER_PIN");
-  Serial.println("GP18 -> LED_ALARM_PIN");
-  Serial.println("GP26 -> AM2120");
-  Serial.println("GP27 -> MiCS-5524");
-
-  Serial.println(
-    "[KOMUTLAR] AUTO | AC | KAPAT | LED AC/KAPAT/AUTO | BUZZ AC/KAPAT/AUTO | KAPI ACIK/KAPALI/AUTO | DURUM"
-  );
+  Serial.println("[BOYA-ODASI] Hazir (FAN=15, BUZZER=17, LED=18, GAS=27, DHT=26)");
 
   WiFi.begin(AP_SSID, AP_PASS);
   lastWifiAttempt = millis();
@@ -747,13 +730,13 @@ void loop() {
     lastStatus = now;
 
     Serial.printf(
-      "[DURUM] FAN=%d OCC=%d LED=%d BUZZ=%d WIFI=%d IP=%s\n",
+      "[BOYA-DURUM] WiFi=%d IP=%s FAN=%d ICERIDE=%d LED=%d BUZZ=%d\n",
+      WiFi.status() == WL_CONNECTED,
+      WiFi.localIP().toString().c_str(),
       fanAcik,
       paintDoorOpen,
       alarmLedAcik,
-      buzzerSesAcik,
-      WiFi.status() == WL_CONNECTED,
-      WiFi.localIP().toString().c_str()
+      buzzerSesAcik
     );
   }
 
