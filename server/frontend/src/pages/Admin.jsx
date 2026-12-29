@@ -76,7 +76,7 @@ function Control({ live, now }) {
     <section className="card">
       <h2>Manuel kontrol</h2>
       <p className="hint">
-        Fan ve pencere komutları yalnızca manuel modda uygulanır. Manuel mod 10 dakika sonra kendiliğinden otomatiğe döner.
+        Fan, pencere, LED, buzzer ve kapı testleri yalnızca manuel modda uygulanır. Otomatik moda dönünce oda kendi kontrol mantığına döner. Manuel mod 10 dakika sonra kendiliğinden otomatiğe döner.
         Oda tehlike durumundayken fan kapatılamaz ve pencere kapatılamaz; bu kural cihazda uygulanır.
       </p>
       {flash}
@@ -122,11 +122,11 @@ function Control({ live, now }) {
               <div className="row test-controls">
                 <span className="label">Test</span>
                 <div className="seg">
-                  <button disabled={disabled} onClick={() => send(dev, 'set_led', { on: true })}>LED aç</button>
-                  <button disabled={disabled} onClick={() => send(dev, 'set_led', { on: false })}>LED kapat</button>
-                  <button disabled={disabled} onClick={() => send(dev, 'set_buzzer', { on: true })}>Buzzer aç</button>
-                  <button disabled={disabled} onClick={() => send(dev, 'set_buzzer', { on: false })}>Buzzer kapat</button>
-                  <button disabled={!centralOnline(live, now)} onClick={() => send('central-01', 'open_door', { room: dev })}>Kapıyı aç</button>
+                  <button disabled={disabled || !manual} onClick={() => send(dev, 'set_led', { on: true })}>LED aç</button>
+                  <button disabled={disabled || !manual} onClick={() => send(dev, 'set_led', { on: false })}>LED kapat</button>
+                  <button disabled={disabled || !manual} onClick={() => send(dev, 'set_buzzer', { on: true })}>Buzzer aç</button>
+                  <button disabled={disabled || !manual} onClick={() => send(dev, 'set_buzzer', { on: false })}>Buzzer kapat</button>
+                  <button disabled={disabled || !manual || !centralOnline(live, now)} onClick={() => send('central-01', 'open_door', { room: dev })}>Kapıyı aç</button>
                 </div>
               </div>
             </div>

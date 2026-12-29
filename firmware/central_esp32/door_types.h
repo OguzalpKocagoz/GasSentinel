@@ -1,5 +1,7 @@
 #pragma once
 
+enum CardAccess { CARD_UNKNOWN, CARD_DENIED, CARD_ALLOWED };
+
 enum DoorState {
   DOOR_IDLE_CLOSED,
   DOOR_OPENING,

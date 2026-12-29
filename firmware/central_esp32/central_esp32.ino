@@ -333,26 +333,44 @@ bool replaceQueueFile() {
   return true;
 }
 
-void discardQueuedSamples() {
-  if (!LittleFS.exists(QUEUE_FILE)) return;
+bool isSampleTopic(const String& topic) {
+  return topic.endsWith("/telemetry") || topic.endsWith("/state");
+}
+
+bool makeRoomForEvent(size_t needed) {
   File input = LittleFS.open(QUEUE_FILE, FILE_READ);
-  File output = LittleFS.open("/queue.tmp", FILE_WRITE);
-  if (!input || !output) {
-    if (input) input.close();
-    if (output) output.close();
-    return;
+  if (!input) return false;
+  size_t overflow = input.size() + needed - QUEUE_LIMIT_BYTES;
+  size_t removable = 0;
+  while (input.available()) {
+    String line = input.readStringUntil('\n');
+    int pos = line.indexOf('|');
+    if (pos > 0 && isSampleTopic(line.substring(0, pos))) removable += line.length() + 1;
   }
+  if (removable < overflow) { input.close(); return false; }
+  input.seek(0);
+  File output = LittleFS.open("/queue.tmp", FILE_WRITE);
+  if (!output) { input.close(); return false; }
+  uint32_t removedTelemetry = 0, removedState = 0;
   bool copied = true;
   while (input.available()) {
     String line = input.readStringUntil('\n');
-    const int separator = line.indexOf('|');
-    String topic = separator > 0 ? line.substring(0, separator) : "";
-    if (topic.endsWith("/telemetry")) { ++droppedTelemetry; continue; }
-    if (topic.endsWith("/state")) { ++droppedState; continue; }
-    if (line.length() && !output.println(line)) copied = false;
+    int pos = line.indexOf('|');
+    String topic = pos > 0 ? line.substring(0, pos) : "";
+    if (overflow && isSampleTopic(topic)) {
+      size_t bytes = line.length() + 1;
+      overflow = bytes >= overflow ? 0 : overflow - bytes;
+      if (topic.endsWith("/telemetry")) ++removedTelemetry;
+      else ++removedState;
+      continue;
+    }
+    if (!output.print(line) || !output.print('\n')) copied = false;
   }
   input.close(); output.close();
-  if (!copied || !replaceQueueFile()) Serial.println("[KUYRUK] Temizleme basarisiz; eski kuyruk korundu");
+  if (!copied || !replaceQueueFile()) return false;
+  droppedTelemetry += removedTelemetry;
+  droppedState += removedState;
+  return true;
 }
 
 bool queueEvent(const String& topic, const String& payload) {
@@ -360,31 +378,36 @@ bool queueEvent(const String& topic, const String& payload) {
     File init = LittleFS.open(QUEUE_FILE, FILE_WRITE);
     if (init) init.close();
   }
+  const size_t needed = topic.length() + payload.length() + 2;
+  if (needed > QUEUE_LIMIT_BYTES) return false;
   File f = LittleFS.open(QUEUE_FILE, FILE_APPEND);
   if (!f) return false;
-  if (f.size() + topic.length() + payload.length() + 3 > QUEUE_LIMIT_BYTES) {
-    Serial.println("[KUYRUK] Doldu; yeni kayit reddedildi");
-    f.close(); return false;
+  if (f.size() + needed > QUEUE_LIMIT_BYTES) {
+    f.close();
+    if (isSampleTopic(topic) || !makeRoomForEvent(needed)) {
+      Serial.println("[KUYRUK] Doldu; yeni kayit reddedildi");
+      return false;
+    }
+    f = LittleFS.open(QUEUE_FILE, FILE_APPEND);
+    if (!f) return false;
   }
-  f.print(topic); f.print('|'); f.println(payload);
-  f.close(); return true;
+  bool written = f.print(topic) == topic.length() && f.print('|') == 1 &&
+                 f.print(payload) == payload.length() && f.print('\n') == 1;
+  f.close(); return written;
 }
 
 bool sendEvent(const String& topic, const String& payload) {
   const bool telemetry = topic.endsWith("/telemetry");
   const bool state = topic.endsWith("/state");
-  if (telemetry || state) {
-    // Sik gelen anlik veriler flash kuyruğunu doldurup RFID/alarm olaylarini engellemez.
-    if (mqtt.connected() && mqtt.publish(topic.c_str(), payload.c_str(), state)) return true;
-    if (telemetry) ++droppedTelemetry;
-    else ++droppedState;
-    return true;
-  }
-  if (mqtt.connected() && mqtt.publish(topic.c_str(), payload.c_str(), false)) {
+  if (mqtt.connected() && mqtt.publish(topic.c_str(), payload.c_str(), state)) {
     Serial.printf("[MQTT] Gitti %s\n", topic.c_str()); return true;
   }
   bool ok = queueEvent(topic, payload);
-  if (!ok) ++lostEvents;
+  if (!ok) {
+    if (telemetry) ++droppedTelemetry;
+    else if (state) ++droppedState;
+    else ++lostEvents;
+  }
   Serial.printf("[OFFLINE] %s\n", ok ? "Kaydedildi" : "Kayit basarisiz");
   return ok;
 }
@@ -392,8 +415,10 @@ bool sendEvent(const String& topic, const String& payload) {
 void publishPendingSample(const char* topic, String& pending, bool telemetry) {
   if (pending.isEmpty()) return;
   if (!mqtt.connected()) {
-    if (telemetry) ++droppedTelemetry;
-    else ++droppedState;
+    if (!queueEvent(topic, pending)) {
+      if (telemetry) ++droppedTelemetry;
+      else ++droppedState;
+    }
     pending = "";
     return;
   }
@@ -408,8 +433,10 @@ void publishPendingSample(const char* topic, String& pending, bool telemetry) {
       ",\"center_tx_boot\":\"" + centralBootId + "\"}";
   }
   if (!mqtt.publish(topic, wire.c_str(), !telemetry)) {
-    if (telemetry) ++droppedTelemetry;
-    else ++droppedState;
+    if (!queueEvent(topic, wire)) {
+      if (telemetry) ++droppedTelemetry;
+      else ++droppedState;
+    }
   }
   pending = "";
 }
@@ -436,12 +463,6 @@ void flushQueue() {
     int pos = line.indexOf('|');
     if (pos <= 0) continue;
     String topic = line.substring(0, pos);
-    if (topic.endsWith("/telemetry") || topic.endsWith("/state")) {
-      // Eski firmware'in kuyrukta biraktigi anlik verileri de temizle.
-      if (topic.endsWith("/telemetry")) ++droppedTelemetry;
-      else ++droppedState;
-      continue;
-    }
     if (!failed && processed < 25) {
       String payload = line.substring(pos + 1);
       JsonDocument doc;
@@ -449,12 +470,12 @@ void flushQueue() {
       String wire;
       if (doc.is<JsonObject>()) serializeJson(doc, wire);
       else wire = payload;
-      if (mqtt.publish(topic.c_str(), wire.c_str(), false)) {
+      if (mqtt.publish(topic.c_str(), wire.c_str(), topic.endsWith("/state"))) {
         ++processed; mqtt.loop(); continue;
       }
       failed = true;
     }
-    if (!output.println(line)) copied = false;
+    if (!output.print(line) || !output.print('\n')) copied = false;
   }
   input.close(); output.close();
   if (!copied || !replaceQueueFile()) Serial.println("[KUYRUK] Yazma basarisiz; eski kuyruk korundu");
@@ -492,8 +513,6 @@ void publishCentralState() {
   sendEvent("fab/v1/central-01/state", state);
 }
 
-enum CardAccess { CARD_UNKNOWN, CARD_DENIED, CARD_ALLOWED };
-
 CardAccess cardAccess(const String& uid, const char* room) {
   JsonDocument doc;
   if (deserializeJson(doc, cardsConfig)) return CARD_UNKNOWN;
@@ -529,6 +548,23 @@ const char* accessRoomStatus(const char* room) {
   return strcmp(level, "normal") == 0 || strcmp(level, "warn") == 0 ? nullptr : "room_alarm";
 }
 
+const char* roomManualModeReason(const char* room) {
+  const IPAddress& ip = strcmp(room, "paint-01") == 0 ? paintNodeIp : weldNodeIp;
+  if (ip == IPAddress()) return "room_offline";
+  HTTPClient http;
+  http.setConnectTimeout(700);
+  http.setTimeout(2000);
+  if (!http.begin("http://" + ip.toString() + "/access-state")) return "room_offline";
+  const int code = http.GET();
+  const String body = code == 200 ? http.getString() : "";
+  http.end();
+  if (code != 200) return "room_offline";
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonObject>()) return "room_offline";
+  const char* mode = doc["mode"].as<const char*>();
+  return mode && strcmp(mode, "manual") == 0 ? nullptr : "auto_mode";
+}
+
 void publishAccess(const String& uid, const char* room, const char* direction,
                    bool granted, const char* reason) {
   JsonDocument doc;
@@ -560,6 +596,23 @@ bool postRoomRequest(const IPAddress& ip, const char* path, const String& body, 
   response = http.getString();
   http.end();
   return code == 200;
+}
+
+void notifyRoomOccupancy(const char* room) {
+  const IPAddress& ip = strcmp(room, "paint-01") == 0 ? paintNodeIp : weldNodeIp;
+  String response;
+  String body = "{\"count\":" + String(countRoomOccupants(room)) + "}";
+  postRoomRequest(ip, "/occupancy-update", body, response);
+}
+
+void sendCardBeep(const IPAddress& ip) {
+  if (ip == IPAddress()) return;
+  HTTPClient http;
+  http.setConnectTimeout(250);
+  http.setTimeout(400);
+  if (!http.begin("http://" + ip.toString() + "/card-beep")) return;
+  http.POST("");
+  http.end();
 }
 
 void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
@@ -620,9 +673,13 @@ void onMqttMessage(char* topicRaw, byte* payload, unsigned int len) {
   if (dev == "central-01" && cmd == "open_door") {
     const char* roomField = doc["args"]["room"].as<const char*>();
     String room = roomField ? roomField : "";
+    if (room != "paint-01" && room != "weld-01") {
+      publishCommandAck(dev, id, "rejected", "bad_args"); return;
+    }
+    const char* modeReason = roomManualModeReason(room.c_str());
+    if (modeReason) { publishCommandAck(dev, id, "rejected", modeReason); return; }
     if (room == "paint-01") triggerDoorOpen(paintDoor, millis());
     else if (room == "weld-01") triggerDoorOpen(weldDoor, millis());
-    else { publishCommandAck(dev, id, "rejected", "bad_args"); return; }
     publishCommandAck(dev, id, "ok");
     return;
   }
@@ -701,6 +758,7 @@ void handleButton(DoorController& targetDoor, unsigned long now) {
       occupants[occIdx].currentRoom = "";
       Serial.printf("[ODA] Kart %s %s odasindan cikti\n", activeUid.c_str(), targetDoor.name);
       triggerDoorOpen(targetDoor, now);
+      notifyRoomOccupancy(targetDoor.name);
       publishAccess(activeUid, targetDoor.name, "out", true, "ok");
       return;
     } else {
@@ -733,6 +791,7 @@ void handleButton(DoorController& targetDoor, unsigned long now) {
   occupants[slot].currentRoom = targetDoor.name;
   Serial.printf("[ODA] Kart %s '%s' odasina girdi\n", activeUid.c_str(), targetDoor.name);
   triggerDoorOpen(targetDoor, now);
+  notifyRoomOccupancy(targetDoor.name);
   publishAccess(activeUid, targetDoor.name, "in", true, "ok");
 }
 
@@ -866,7 +925,6 @@ void setup() {
   if (!LittleFS.exists(QUEUE_FILE) && LittleFS.exists("/queue.old")) {
     LittleFS.rename("/queue.old", QUEUE_FILE);
   }
-  discardQueuedSamples();
   if (LittleFS.exists("/cards.json")) {
     File cfg = LittleFS.open("/cards.json", FILE_READ);
     if (cfg) {
@@ -952,6 +1010,8 @@ void loop() {
     cardUid = readUid(); deadline = now + CARD_WINDOW_MS; lastRfid = now;
     Serial.printf("[RFID] Kart %s | 8 sn icinde buton\n", cardUid.c_str());
     reader.PICC_HaltA(); reader.PCD_StopCrypto1();
+    sendCardBeep(paintNodeIp);
+    sendCardBeep(weldNodeIp);
   }
 
   if (consumeButton(paintEdge, lastPaintPress, now)) handleButton(paintDoor, now);

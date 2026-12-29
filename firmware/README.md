@@ -34,7 +34,7 @@ Merkez, MQTT komutunu odanın `/command` endpoint'ine aktarır. Oda komutu uygul
 - Oda: `/command` isteğinden sonra mod/aktüatör değişimi.
 - Panel komut tablosu: `Bekliyor` → `Uygulandı` veya açıklamalı `Reddedildi`.
 
-Manuel mod 10 dakika sonra otomatik moda döner. Tehlike seviyesinde fanı kapatma ve pencereyi kapatma komutu cihaz tarafından reddedilir.
+Paneldeki fan, pencere, LED, buzzer ve kapı testleri yalnızca manuel modda çalışır. Otomatik moda geçince veya manuel mod 10 dakika sonunda bitince LED/buzzer test ayarları temizlenir; odalar kendi kişi ve sensör mantığına döner. Tehlike seviyesinde fanı kapatma ve pencereyi kapatma komutu cihaz tarafından reddedilir.
 
 Merkez RFID girişinde kartın seçilen oda yetkisini ve odanın
 `GET /access-state` yanıtıyla güncel erişilebilirlik/alarm seviyesini denetler.
@@ -70,7 +70,7 @@ Eski parolalar GitHub geçmişinde göründüğü için değiştirilmelidir.
 - Panelin geçmişteki Gecikme testleri sekmesi bu değerleri gösterir. Geçmiş bölümünde kayıt sayısı, ortanca, p95 ve en yüksek süre otomatik hesaplanır; CSV rapora kopyalanabilecek ölçüm satırlarını içerir. `estimated_sample_to_server_ms`, örnekleme→HTTP + **önceki** HTTP RTT/2 + merkez→sunucu toplamıdır; önceki RTT güncel paketin ağ süresini doğrudan ölçmez. Bu istatistikler sadece sunucuya ulaşmış örnekleri kapsar, kayıp oranı değildir.
 - Komut yanıtında `center_rx_ms`, varsa `center_rx_epoch_ms`, `room_http_rtt_ms` ve `room_apply_ms` vardır. Sunucu `commands/{id}` altında komut oluşturma→merkeze ulaşma, oda HTTP gidiş dönüşü, merkez→yanıt ve toplam süreyi otomatik tutar. Saat eşzamanı yoksa ilk/son aşama boş görünür. `room_apply_ms` oda kartının uptime değeridir; başka cihazın saatiyle çıkarılmaz.
 - Merkezi yerel ağdan `GET http://192.168.4.1/metrics` ile son örnek numaraları, merkeze varış uptime değerleri ve çevrimdışı kuyruk boyutu görülebilir. Sunucuda `diagnostics/telemetry/{oda}` en son iletim ölçümünü tutar; `readings/{oda}` ise her örneğin `diag` alanını saklar.
-- Çevrimdışıyken düzenli telemetri ve durum mesajları flash kuyruğuna eklenmez. Kuyruk RFID, alarm ve komut yanıtı gibi olaylar için ayrılır. Yeni bağlantıda odalar tekrar güncel durum gönderir; eski firmware'den kalan telemetri kuyruğu temizlenir.
+- Çevrimdışıyken telemetri, durum, RFID/alarm olayları ve komut yanıtları 64 KB LittleFS kuyruğuna eklenir. Kuyruk dolarsa yeni önemli olaylara yer açmak için en eski telemetri/durum kayıtları çıkarılır; önemli kayıtlar korunur. Kuyruk yalnızca önemli kayıtlardan oluşuyorsa yeni kayıt reddedilebilir. Bağlantı dönünce kuyruk saniyede en fazla 25 kayıt gönderir; çıkarılan veya sığmayan örnekler `/metrics` sayaçlarında görünür.
 
 Boya odası Pico W'dir; merkez AP kapalıyken sensör ve buzzer/LED döngüsü bağımsız devam eder. Wi-Fi 10 saniye aralıkla non-blocking yeniden denenir, kapı isteği 5 saniyede bir yapılır ve merkez HTTP bağlantı beklemeleri en fazla 500 ms ile sınırlandırılır. Bağlantı yokken tekrar tekrar "gönderim atlandı" yazılmaz.
 

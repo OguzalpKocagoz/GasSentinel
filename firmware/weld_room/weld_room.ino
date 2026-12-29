@@ -9,19 +9,15 @@
 #include <WebServer.h>
 #include <DHT.h>
 #include <ESP32Servo.h>
-#include <ArduinoJson.h>
 #include <math.h>
 
-// GAS SENTINEL - KAYNAK ODASI / ESP32
-// Merkezin yerel agina baglanip telemetri gonderir.
-
-// --- AG VE CIHAZ KIMLIGI ---
+// KAYNAK ODASI ESP32 - BULGUR YEREL AGINA BAGLANIP TELEMETRI GONDERIR
 const char* AP_SSID = SECRET_AP_SSID;
 const char* AP_PASS = SECRET_AP_PASS;
 
 const char* HEALTH_URL    = "http://192.168.4.1/health";
 const char* TELEMETRY_URL = "http://192.168.4.1/telemetry";
-const char* OCCUPANCY_URL = "http://192.168.4.1/occupancy?room=weld-01";
+const char* OCCUPANCY_URL = "http://192.168.4.1/occupancy";
 
 const char* DEV_ID  = "room-esp32-02";
 const char* ROOM_ID = "weld-01";
@@ -90,7 +86,7 @@ unsigned long telemetryIntervalMs = SEND_INTERVAL_MS;
 uint16_t dangerRaw = 2500;
 int cfgVer = 0;
 
-// --- SENSOR, PERSONEL VE KONTROL DURUMLARI ---
+// --- SENSOR & PERSONEL & MARUZIYET DURUMLARI ---
 float lastGas  = 0.0f;
 uint16_t lastGasRaw = 0;
 float lastTemp = NAN;
@@ -98,6 +94,7 @@ float lastHum  = NAN;
 bool  gasValid = false;
 
 int  occupants       = 0;
+unsigned long cardBeepUntil = 0;
 bool manualOccupancy = false;
 
 uint32_t exposureMs    = 0;
@@ -196,7 +193,7 @@ void sampleSensors(unsigned long now) {
                 lastGas, lastTemp, lastHum, (unsigned long)now);
 }
 
-// --- MERKEZDEN KISI BILGISI ---
+// --- MERKEZDEN KISI BILGISI (LED KAYNAGI) ---
 bool parseOccupancyResponse(const String& raw, int& outCount) {
   String s = raw;
   s.trim();
@@ -214,16 +211,30 @@ bool parseOccupancyResponse(const String& raw, int& outCount) {
     return true;
   }
 
-  JsonDocument doc;
-  if (deserializeJson(doc, s) || !doc.is<JsonObject>()) return false;
-  if (doc["occupants"].is<int>()) {
-    outCount = constrain(doc["occupants"].as<int>(), 0, 32);
-    return true;
+  const char* keys[] = {"\"occupants\"", "\"count\""};
+  for (int k = 0; k < 2; ++k) {
+    int idx = s.indexOf(keys[k]);
+    if (idx >= 0) {
+      int colon = s.indexOf(':', idx);
+      if (colon >= 0) {
+        String numPart = s.substring(colon + 1);
+        numPart.trim();
+        String digits = "";
+        for (size_t i = 0; i < numPart.length(); ++i) {
+          if (isDigit(numPart[i])) {
+            digits += numPart[i];
+          } else if (digits.length() > 0) {
+            break;
+          }
+        }
+        if (digits.length() > 0) {
+          outCount = constrain(digits.toInt(), 0, 32);
+          return true;
+        }
+      }
+    }
   }
-  if (doc["count"].is<int>()) {
-    outCount = constrain(doc["count"].as<int>(), 0, 32);
-    return true;
-  }
+
   return false;
 }
 
@@ -231,6 +242,7 @@ void setOccupancy(int newCount, const char* source) {
   int clamped = constrain(newCount, 0, 32);
   if (clamped != occupants) {
     occupants = clamped;
+    updateLED();
     Serial.printf("[PERSONEL:%s] Odadaki kisi sayisi=%d -> LED=%s\n",
                   source, occupants, (occupants > 0) ? "ACIK" : "KAPALI");
 
@@ -337,21 +349,14 @@ bool isDangerPattern(unsigned long now) {
   return phase < 500 || (phase >= 1000 && phase < 1500) || (phase >= 2000 && phase < 4500);
 }
 
-bool dangerActive() {
-  return exposureAlarm || lastGasRaw >= dangerRaw ||
-         (!isnan(lastHum) && lastHum >= humDangerTh);
-}
-
-const char* levelName() {
-  if (dangerActive()) return "danger";
-  if (!gasValid) return "warmup";
-  return lastGas >= gasLimit || (!isnan(lastHum) && lastHum >= humOpenTh) ? "warn" : "normal";
-}
-
 void updateBuzzer(unsigned long now) {
-  alarmLevel = dangerActive() ? 2 :
+  alarmLevel = (lastGasRaw >= dangerRaw || (!isnan(lastHum) && lastHum >= humDangerTh) || exposureAlarm) ? 2 :
                ((gasValid && lastGas >= gasLimit) || (!isnan(lastHum) && lastHum >= humOpenTh) ? 1 : 0);
   if (alarmLevel != previousAlarmLevel) { previousAlarmLevel = alarmLevel; alarmStartedMs = now; }
+  if ((long)(cardBeepUntil - now) > 0) {
+    setBuzzerOutput(true);
+    return;
+  }
   if (alarmLevel == 2) {
     setBuzzerOutput(isDangerPattern(now));
     return;
@@ -393,7 +398,7 @@ void stepWindowServo(unsigned long now) {
   }
 }
 
-// --- WIFI VE TELEMETRI ---
+// --- WIFI & TELEMETRI ---
 void onWiFiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
   switch (event) {
     case ARDUINO_EVENT_WIFI_STA_CONNECTED:
@@ -491,7 +496,7 @@ void sendTelemetry(unsigned long now) {
     (unsigned long)windowDelayMs,
     (unsigned long)windowCompletedSeq,
     windowCurrentDeg == WINDOW_OPEN_DEG ? "true" : "false",
-    levelName()
+    alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal"
   );
 
   if (len <= 0 || len >= (int)sizeof(payload)) {
@@ -523,10 +528,37 @@ void sendTelemetry(unsigned long now) {
     (unsigned long)sampleSequence, (unsigned long)(txStart - lastSampleMs), (unsigned long)rtt);
 }
 
+String commandStringField(const String& json, const char* key) {
+  String token = "\"" + String(key) + "\"";
+  int p = json.indexOf(token), colon = p < 0 ? -1 : json.indexOf(':', p + token.length());
+  int q1 = colon < 0 ? -1 : json.indexOf('"', colon + 1), q2 = q1 < 0 ? -1 : json.indexOf('"', q1 + 1);
+  return (q1 >= 0 && q2 > q1) ? json.substring(q1 + 1, q2) : "";
+}
+
+bool commandIntField(const String& json, const char* key, int& value) {
+  int p = json.indexOf("\"" + String(key) + "\"");
+  int colon = p < 0 ? -1 : json.indexOf(':', p);
+  if (colon < 0) return false;
+  String tail = json.substring(colon + 1); tail.trim();
+  if (tail.isEmpty()) return false;
+  if (!(isDigit(tail[0]) || tail[0] == '-')) return false;
+  value = tail.toInt(); return true;
+}
+
+bool commandBoolField(const String& json, const char* key, bool& value) {
+  int p = json.indexOf("\"" + String(key) + "\"");
+  int colon = p < 0 ? -1 : json.indexOf(':', p);
+  if (colon < 0) return false;
+  String tail = json.substring(colon + 1); tail.trim();
+  if (tail.startsWith("true")) { value = true; return true; }
+  if (tail.startsWith("false")) { value = false; return true; }
+  return false;
+}
+
 void publishState() {
   long left = remoteManual ? max(0L, (long)(remoteManualUntil - millis()) / 1000L) : 0;
   String payload = "{\"v\":1,\"dev\":\"weld-01\",\"room\":\"weld-01\",\"level\":\"";
-  payload += levelName();
+  payload += alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal";
   payload += "\",\"mode\":\"" + String(remoteManual ? "manual" : "auto") + "\",\"manual_left_s\":";
   payload += remoteManual ? String(left) : "null";
   payload += ",\"window\":{\"deg\":" + String(windowCurrentDeg == WINDOW_OPEN_DEG ? 90 : 0) +
@@ -543,48 +575,61 @@ void publishState() {
 }
 
 void handleAccessState() {
-  JsonDocument doc;
-  doc["room"] = ROOM_ID;
-  doc["level"] = levelName();
-  String body;
-  serializeJson(doc, body);
-  commandServer.send(200, "application/json", body);
+  String response = "{\"room\":\"weld-01\",\"level\":\"";
+  response += alarmLevel == 2 ? "danger" : alarmLevel == 1 ? "warn" : "normal";
+  response += "\",\"mode\":\"";
+  response += remoteManual ? "manual" : "auto";
+  response += "\"}";
+  commandServer.send(200, "application/json", response);
+}
+
+void handleCardBeep() {
+  cardBeepUntil = millis() + 150;
+  commandServer.send(200, "text/plain", "OK");
+}
+
+void handleOccupancyUpdate() {
+  int count = 0;
+  if (!commandIntField(commandServer.arg("plain"), "count", count) || count < 0 || count > 32) {
+    commandServer.send(400, "text/plain", "Gecersiz kisi sayisi");
+    return;
+  }
+  setOccupancy(count, "MERKEZ-EVENT");
+  updateLED();
+  commandServer.send(200, "text/plain", "OK");
 }
 
 void handleRemoteCommand() {
-  JsonDocument doc;
-  const bool valid = !deserializeJson(doc, commandServer.arg("plain")) && doc.is<JsonObject>();
-  const char* cmdField = valid ? doc["cmd"].as<const char*>() : nullptr;
-  const char* modeField = valid ? doc["args"]["mode"].as<const char*>() : nullptr;
-  String cmd = cmdField ? cmdField : "";
-  String mode = modeField ? modeField : "";
+  String body = commandServer.arg("plain");
+  String cmd = commandStringField(body, "cmd");
+  String mode = commandStringField(body, "mode");
   const char* status = "ok";
   const char* reason = nullptr;
-  if (!valid || cmd.isEmpty() || !doc["args"].is<JsonObject>()) {
-    status = "rejected"; reason = "bad_args";
-  } else if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
+  if (cmd == "set_mode" && (mode == "auto" || mode == "manual")) {
     remoteManual = mode == "manual";
     remoteManualUntil = remoteManual ? millis() + MANUAL_TIMEOUT_MS : 0;
-    // Manuel moda gecis mevcut pencere konumunu korur; alarm sirasinda kapatmaz.
-    windowMode = remoteManual
-      ? (windowTargetDeg == WINDOW_OPEN_DEG ? MODE_FORCE_ON : MODE_FORCE_OFF)
-      : MODE_AUTO;
-    if (!remoteManual) updateWindowTargetByEnvironment(lastHum, lastGas, gasValid);
-  } else if (cmd == "set_mode") {
-    status = "rejected"; reason = "bad_args";
+    windowMode = remoteManual ? MODE_FORCE_OFF : MODE_AUTO;
+    if (!remoteManual) {
+      ledMode = MODE_AUTO;
+      buzzMode = MODE_AUTO;
+      updateWindowTargetByEnvironment(lastHum, lastGas, gasValid);
+      updateLED();
+      updateBuzzer(millis());
+    }
   } else if (cmd == "set_window") {
-    int deg = doc["args"]["deg"] | -1;
-    if (!doc["args"]["deg"].is<int>() || (deg != 0 && deg != 90)) { status = "rejected"; reason = "bad_args"; }
+    int deg = -1;
+    if (!commandIntField(body, "deg", deg) || (deg != 0 && deg != 90)) { status = "rejected"; reason = "bad_args"; }
     else if (!remoteManual) { status = "rejected"; reason = "auto_mode"; }
-    else if (deg == 0 && dangerActive()) { status = "rejected"; reason = "danger_lock"; }
+    else if (deg == 0 && (exposureAlarm || lastGasRaw >= dangerRaw)) { status = "rejected"; reason = "danger_lock"; }
     else {
       windowMode = deg == 90 ? MODE_FORCE_ON : MODE_FORCE_OFF;
-      windowTargetDeg = deg == 90 ? WINDOW_OPEN_DEG : WINDOW_CLOSED_DEG;
+    windowTargetDeg = deg == 90 ? WINDOW_OPEN_DEG : WINDOW_CLOSED_DEG;
       windowTriggerMs = millis(); windowTriggerSeq = 0; windowCompletedSeq = 0;
     }
   } else if (cmd == "set_led" || cmd == "set_buzzer") {
-    bool on = doc["args"]["on"].as<bool>();
-    if (!doc["args"]["on"].is<bool>()) { status = "rejected"; reason = "bad_args"; }
+    bool on = false;
+    if (!commandBoolField(body, "on", on)) { status = "rejected"; reason = "bad_args"; }
+    else if (!remoteManual) { status = "rejected"; reason = "auto_mode"; }
     else if (cmd == "set_led") ledMode = on ? MODE_FORCE_ON : MODE_FORCE_OFF;
     else buzzMode = on ? MODE_FORCE_ON : MODE_FORCE_OFF;
     updateLED();
@@ -598,29 +643,16 @@ void handleRemoteCommand() {
 }
 
 void handleRemoteConfig() {
-  JsonDocument doc;
-  if (deserializeJson(doc, commandServer.arg("plain")) || !doc.is<JsonObject>() ||
-      !doc["thr"].is<JsonObject>()) {
-    commandServer.send(400, "text/plain", "bad_config"); return;
-  }
-  const int ver = doc["ver"] | 0;
-  const int warn = doc["thr"]["warn"].isNull() ? 1024 : doc["thr"]["warn"].as<int>();
-  const int danger = doc["thr"]["danger"].isNull() ? 2500 : doc["thr"]["danger"].as<int>();
-  const int seconds = doc["telemetry_s"] | 0;
-  const int humWarn = doc["hum_warn"] | 60;
-  const int humClose = doc["hum_close"] | 52;
-  const int humDanger = doc["hum_danger"] | 80;
-  if (ver <= 0 || !doc["ver"].is<int>() || !doc["telemetry_s"].is<int>() ||
-      (!doc["thr"]["warn"].isNull() && !doc["thr"]["warn"].is<int>()) ||
-      (!doc["thr"]["danger"].isNull() && !doc["thr"]["danger"].is<int>()) ||
-      (!doc["hum_warn"].isNull() && !doc["hum_warn"].is<int>()) ||
-      (!doc["hum_close"].isNull() && !doc["hum_close"].is<int>()) ||
-      (!doc["hum_danger"].isNull() && !doc["hum_danger"].is<int>()) ||
+  String body = commandServer.arg("plain");
+  int ver, warn, danger, seconds, humWarn = 60, humClose = 52, humDanger = 80;
+  commandIntField(body, "hum_warn", humWarn); commandIntField(body, "hum_close", humClose);
+  commandIntField(body, "hum_danger", humDanger);
+  if (!commandIntField(body, "ver", ver) || !commandIntField(body, "warn", warn) ||
+      !commandIntField(body, "danger", danger) || !commandIntField(body, "telemetry_s", seconds) ||
       warn < 0 || danger <= warn || danger > 4095 || seconds < 1 || seconds > 60 ||
       humClose < 0 || humWarn <= humClose || humDanger <= humWarn || humDanger > 100) {
     commandServer.send(400, "text/plain", "bad_config"); return;
   }
-  if (ver <= cfgVer) { commandServer.send(200, "text/plain", "OK"); return; }
   cfgVer = ver;
   gasLimit = (warn / 4095.0f) * 100.0f;
   dangerRaw = (uint16_t)danger;
@@ -684,12 +716,8 @@ void handleSerial() {
     windowMode = MODE_FORCE_ON;
     windowTargetDeg = WINDOW_OPEN_DEG;
   } else if (cmd == "PENCERE KAPAT") {
-    if (dangerActive()) {
-      Serial.println("[KAYNAK-PENCERE] Tehlikede pencere kapatilamaz");
-    } else {
-      windowMode = MODE_FORCE_OFF;
-      windowTargetDeg = WINDOW_CLOSED_DEG;
-    }
+    windowMode = MODE_FORCE_OFF;
+    windowTargetDeg = WINDOW_CLOSED_DEG;
   } else if (cmd == "PENCERE AUTO") {
     windowMode = MODE_AUTO;
     updateWindowTargetByEnvironment(lastHum, lastGas, gasValid);
@@ -729,7 +757,6 @@ void handleSerial() {
   updateBuzzer(millis());
 }
 
-// --- KURULUM ---
 void setup() {
   Serial.begin(115200);
   Serial.setTimeout(50);
@@ -764,11 +791,12 @@ void setup() {
   commandServer.on("/command", HTTP_POST, handleRemoteCommand);
   commandServer.on("/config", HTTP_POST, handleRemoteConfig);
   commandServer.on("/access-state", HTTP_GET, handleAccessState);
+  commandServer.on("/card-beep", HTTP_POST, handleCardBeep);
+  commandServer.on("/occupancy-update", HTTP_POST, handleOccupancyUpdate);
   commandServer.begin();
   Serial.println("[KAYNAK ODASI] Hazir (LED=21, BUZZER=19, SERVO=18, GAS=34, DHT=4)");
 }
 
-// --- ANA DONGU ---
 void loop() {
   unsigned long now = millis();
 
@@ -777,7 +805,11 @@ void loop() {
     remoteManual = false;
     remoteManualUntil = 0;
     windowMode = MODE_AUTO;
+    ledMode = MODE_AUTO;
+    buzzMode = MODE_AUTO;
     updateWindowTargetByEnvironment(lastHum, lastGas, gasValid);
+    updateLED();
+    updateBuzzer(now);
     publishState();
   }
 
@@ -797,8 +829,6 @@ void loop() {
   updateExposure(now);
   updateBuzzer(now);
   updateLED();
-  // Manuel komutlar tehlike durumundaki yerel guvenlik kararini bastiramaz.
-  if (dangerActive()) windowTargetDeg = WINDOW_OPEN_DEG;
   stepWindowServo(now);
 
   now = millis();
