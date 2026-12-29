@@ -17,6 +17,7 @@
 #include <time.h>
 #include <sys/time.h>
 #include "door_types.h"
+#include "local_panel.h"
 
 // GAS SENTINEL - MERKEZ / ESP32 WROOM-32
 // WiFi: AP+STA. Yerel Bulgur agi HER ZAMAN acik kalir.
@@ -141,6 +142,7 @@ uint32_t lastPaintSeq = 0, lastWeldSeq = 0;
 String paintLevel = "", weldLevel = "";
 String pendingPaintTelemetry, pendingWeldTelemetry;
 String pendingPaintState, pendingWeldState;
+String lastPaintTelemetry, lastWeldTelemetry;
 
 DoorController paintDoor{paintServo, "paint-01", PAINT_CLOSED_DEG, PAINT_OPEN_DEG, PAINT_CLOSED_DEG};
 DoorController weldDoor{weldServo,  "weld-01", WELD_CLOSED_DEG, WELD_OPEN_DEG, WELD_CLOSED_DEG};
@@ -841,6 +843,8 @@ void handleTelemetry() {
   snprintf(epochBuf, sizeof(epochBuf), "%llu", (unsigned long long)receivedEpoch);
   String compact;
   serializeJson(doc, compact);
+  if (room == "paint-01") lastPaintTelemetry = compact;
+  else lastWeldTelemetry = compact;
   String enriched = compact.substring(0, compact.length() - 1) +
     ",\"center_rx_ms\":" + String(received) + ",\"center_rx_epoch_ms\":" +
     (receivedEpoch ? String(epochBuf) : String("null")) +
@@ -886,6 +890,32 @@ void handlePaintDoor() {
   server.send(200, "text/plain", hasPaintOccupant() ? "1" : "0");
 }
 
+String localRoomState(const String& telemetry, uint32_t lastRx, const String& level, const char* room) {
+  String quotedLevel;
+  serializeJson(level, quotedLevel);
+  String state = "{\"telemetry\":" + (telemetry.isEmpty() ? String("null") : telemetry);
+  state += ",\"age_ms\":";
+  state += lastRx == 0 ? String("null") : String(millis() - lastRx);
+  state += ",\"level\":" + quotedLevel;
+  state += ",\"occupants\":" + String(countRoomOccupants(room)) + "}";
+  return state;
+}
+
+void handleLocalState() {
+  size_t queueBytes = 0;
+  File queue = LittleFS.open(QUEUE_FILE, FILE_READ);
+  if (queue) { queueBytes = queue.size(); queue.close(); }
+  String response;
+  response.reserve(1700);
+  response = "{\"paint\":" + localRoomState(lastPaintTelemetry, lastPaintRx, paintLevel, "paint-01");
+  response += ",\"weld\":" + localRoomState(lastWeldTelemetry, lastWeldRx, weldLevel, "weld-01");
+  response += ",\"clients\":" + String(WiFi.softAPgetStationNum());
+  response += ",\"uplink\":" + String(WiFi.status() == WL_CONNECTED ? "true" : "false");
+  response += ",\"mqtt\":" + String(mqtt.connected() ? "true" : "false");
+  response += ",\"queue_bytes\":" + String(queueBytes) + "}";
+  server.send(200, "application/json; charset=utf-8", response);
+}
+
 // --- KURULUM ---
 void setup() {
   centralBootId = String((uint32_t)esp_random(), HEX);
@@ -922,12 +952,9 @@ void setup() {
   configTime(0, 0, "pool.ntp.org", "time.google.com");
 
   server.on("/", HTTP_GET, []() {
-    server.send(200, "text/html; charset=utf-8",
-      "<!doctype html><html lang='tr'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-      "<title>Bulgur yerel ag</title><body><h1>Bulgur yerel ag calisiyor</h1>"
-      "<p>Bu adres merkez cihazinin durum sayfasidir.</p>"
-      "<p><a href='/health'>Baglanti durumu</a> | <a href='/metrics'>Olcumler</a></p></body></html>");
+    server.send_P(200, "text/html; charset=utf-8", LOCAL_PANEL_HTML);
   });
+  server.on("/local-state", HTTP_GET, handleLocalState);
   server.on("/telemetry", HTTP_POST, handleTelemetry);
   server.on("/state", HTTP_POST, handleState);
   server.on("/occupancy", HTTP_GET, handleOccupancy);

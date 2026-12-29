@@ -20,6 +20,8 @@ Merkez eski `welding-01` telemetri ve durum mesajlarını okumaya devam eder.
 3. Üç cihazı yeniden başlatın; odalar `Bulgur` ağına bağlanıp telemetri gönderdikten sonra merkez yerel IP'lerini öğrenir.
 4. Panelden önce **Manuel**, ardından fan/pencere komutu gönderin.
 
+`Bulgur` Wi-Fi ağına bağlanınca `http://192.168.4.1/` adresi internet gerektirmeyen yerel izleme panelini açar. Boya ve kaynak odalarının son ölçümü, alarm seviyesi, kişi sayısı ve merkez bağlantısı burada görünür. Sayfa beş saniyede bir güncellenir; ayrıntılı bulut yönetim paneli ayrı çalışır. Yerel sayfa merkez firmware'ine gömülüdür; `local_panel.h` aynı klasörde kalmalıdır.
+
 Merkez, MQTT komutunu odanın `/command` endpoint'ine aktarır. Oda komutu uygular veya güvenlik nedeniyle reddeder; merkez sonucu `fab/v1/{oda}/cmd/ack` üzerinden buluta yollar. Oda aynı anda `/state` gönderdiği için panelde mod ve aktüatör durumu güncellenir.
 
 ## Gerekli Arduino kütüphaneleri
