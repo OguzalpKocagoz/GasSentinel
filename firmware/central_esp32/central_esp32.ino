@@ -891,12 +891,13 @@ void handlePaintDoor() {
 }
 
 String localRoomState(const String& telemetry, uint32_t lastRx, const String& level, const char* room) {
-  String quotedLevel;
-  serializeJson(level, quotedLevel);
+  const char* quotedLevel = level == "normal" ? "\"normal\"" :
+    level == "warn" ? "\"warn\"" :
+    level == "danger" ? "\"danger\"" : "\"unknown\"";
   String state = "{\"telemetry\":" + (telemetry.isEmpty() ? String("null") : telemetry);
   state += ",\"age_ms\":";
   state += lastRx == 0 ? String("null") : String(millis() - lastRx);
-  state += ",\"level\":" + quotedLevel;
+  state += ",\"level\":" + String(quotedLevel);
   state += ",\"occupants\":" + String(countRoomOccupants(room)) + "}";
   return state;
 }
