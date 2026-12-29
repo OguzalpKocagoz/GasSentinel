@@ -266,26 +266,8 @@ void startLocalOnly() {
 void attemptUplink() {
   if (waitingForUplink || WiFi.status() == WL_CONNECTED) return;
   lastWifiAttempt = millis();
-  Serial.println("[UPLINK] Mete araniyor (kisa AP kesintisi olabilir)");
+  Serial.println("[UPLINK] Mete baglantisi deneniyor; Bulgur acik kaliyor");
   WiFi.mode(WIFI_AP_STA);
-  int count = WiFi.scanNetworks(false, true);
-  int bestChannel = -1, bestRssi = -1000;
-  for (int i = 0; i < count; ++i) {
-    if (WiFi.SSID(i) == UPLINK_SSID && WiFi.RSSI(i) > bestRssi) {
-      bestChannel = WiFi.channel(i); bestRssi = WiFi.RSSI(i);
-    }
-  }
-  WiFi.scanDelete();
-  if (bestChannel < 0) {
-    Serial.println("[UPLINK] Mete yok; yerel moda donuluyor");
-    startLocalOnly();
-    return;
-  }
-  WiFi.softAPdisconnect(true);
-  IPAddress ip(192,168,4,1), gw(192,168,4,1), mask(255,255,255,0);
-  WiFi.softAPConfig(ip, gw, mask);
-  apStarted = WiFi.softAP(LOCAL_SSID, LOCAL_PASS, bestChannel, 0, 4);
-  Serial.printf("[AP] Bulgur %s kanal=%d\n", apStarted ? "ACIK" : "HATA", bestChannel);
   WiFi.begin(UPLINK_SSID, UPLINK_PASS);
   waitingForUplink = true;
   offlineMode = false;
@@ -308,10 +290,10 @@ void ensureUplink(unsigned long now) {
   }
   if (waitingForUplink) {
     if (now - uplinkAttemptStarted >= UPLINK_CONNECT_TIMEOUT_MS) {
-      Serial.println("[UPLINK] Zaman asimi; Bulgur AP-only'a donuluyor");
+      Serial.println("[UPLINK] Zaman asimi; Bulgur acik kaliyor");
       WiFi.disconnect(false, false);
-      delay(80);
-      startLocalOnly();
+      waitingForUplink = false;
+      offlineMode = true;
     }
     return;
   }
@@ -939,6 +921,13 @@ void setup() {
   startNetwork();
   configTime(0, 0, "pool.ntp.org", "time.google.com");
 
+  server.on("/", HTTP_GET, []() {
+    server.send(200, "text/html; charset=utf-8",
+      "<!doctype html><html lang='tr'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+      "<title>Bulgur yerel ag</title><body><h1>Bulgur yerel ag calisiyor</h1>"
+      "<p>Bu adres merkez cihazinin durum sayfasidir.</p>"
+      "<p><a href='/health'>Baglanti durumu</a> | <a href='/metrics'>Olcumler</a></p></body></html>");
+  });
   server.on("/telemetry", HTTP_POST, handleTelemetry);
   server.on("/state", HTTP_POST, handleState);
   server.on("/occupancy", HTTP_GET, handleOccupancy);
